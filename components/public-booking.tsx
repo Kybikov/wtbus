@@ -69,6 +69,22 @@ export function PublicBooking({ slug }: { slug: string }) {
       .then((data) => {
         setCatalog(data)
         setCatalogError("")
+        const query = new URLSearchParams(window.location.search)
+        const queryRoute = data.routes.find((route) => route.origin === query.get("origin") && route.destination === query.get("destination"))
+        if (queryRoute) {
+          window.history.replaceState(null, "", window.location.pathname)
+          const today = travelDay(new Date(), data.timezone)
+          const requestedDay = query.get("date") || today
+          const initial = { origin: queryRoute.origin, destination: queryRoute.destination, date: /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && requestedDay >= today ? requestedDay : today, seats: Math.min(20, Math.max(1, Math.floor(Number(query.get("seats")) || 1))) }
+          setCriteria(initial)
+          setSearching(true)
+          searchController.current = controller
+          publicBookingFetch<SearchResults>(slug, `trips?${new URLSearchParams({ ...initial, seats: String(initial.seats) })}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
+            .then((response) => { if (!controller.signal.aborted) setResult({ trips: response.items, before: response.before ?? [], after: response.after ?? [], criteria: initial }) })
+            .catch((failure) => { if (!controller.signal.aborted) setSearchError(errorMessage(failure)) })
+            .finally(() => { if (!controller.signal.aborted) setSearching(false) })
+          return
+        }
         setCriteria((current) => ({
           ...current,
           date: current.date || travelDay(new Date(), data.timezone),
@@ -179,7 +195,7 @@ export function PublicBooking({ slug }: { slug: string }) {
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-4 px-4 py-4 sm:px-8 lg:px-12">
           <Link
-            href={`/book/${slug}`}
+            href={`/site/${slug}`}
             className="flex min-w-0 items-center gap-3"
             aria-label="На головну бронювання"
           >
@@ -199,10 +215,10 @@ export function PublicBooking({ slug }: { slug: string }) {
             </span>
           </Link>
           <Link
-            href="/login"
+            href={`/site/${slug}/account`}
             className="shrink-0 rounded-lg px-2 py-2 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary sm:text-sm"
           >
-            Вхід для команди
+            Мої поїздки
             <ArrowRight aria-hidden="true" className="ml-1 inline size-3.5" />
           </Link>
         </div>

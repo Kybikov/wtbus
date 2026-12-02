@@ -7,6 +7,7 @@ import { isPublicBookingPath } from "@/lib/public-booking"
 export async function proxy(request: NextRequest) {
   if (
     request.nextUrl.pathname === "/login" ||
+    request.nextUrl.pathname.startsWith("/vivat/") ||
     isPublicBookingPath(request.nextUrl.pathname)
   ) {
     return NextResponse.next()

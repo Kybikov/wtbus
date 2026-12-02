@@ -4,7 +4,7 @@ type Context = { params: Promise<{ slug: string; action: string }> }
 
 async function forward(request: Request, context: Context, method: "GET" | "POST") {
   const { slug, action } = await context.params
-  if (!publicTenantPattern.test(slug) || !(method === "GET" ? ["catalog", "trips"] : ["bookings"]).includes(action)) {
+  if (!publicTenantPattern.test(slug) || !(method === "GET" ? ["catalog", "trips", "seats"] : ["bookings", "transfer-requests"]).includes(action)) {
     return Response.json({ error: "Сторінку не знайдено." }, { status: 404 })
   }
   let body: string | undefined
@@ -33,6 +33,7 @@ async function forward(request: Request, context: Context, method: "GET" | "POST
     body = Buffer.concat(chunks).toString("utf8")
   }
   const query = new URLSearchParams()
+  if (action === "seats") query.set("tripId", new URL(request.url).searchParams.get("tripId") ?? "")
   if (action === "trips") for (const key of ["origin", "destination", "date", "seats"]) {
     const value = new URL(request.url).searchParams.get(key)
     if (value !== null) query.set(key, value)

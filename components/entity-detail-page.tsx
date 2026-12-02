@@ -2,6 +2,7 @@
 import { TripDelaySummary } from "@/components/trip-delay-badge"
 import { BookingPayments } from "@/components/booking-payments"
 import { TripCrewEditor } from "@/components/trip-crew-editor"
+import { SeatLayoutEditor } from "@/components/seat-layout-editor"
 import { TripMoneySummary } from "@/components/trip-money-summary"
 import { BookingPassengers } from "@/components/booking-passengers"
 import { TripEarlyDeparture } from "@/components/trip-early-departure"
@@ -1108,6 +1109,7 @@ export function EntityDetailPage({
           }
           overview={
             <dl className="min-w-0 divide-y divide-border/50">
+              {entity === "fleet" ? <div className="py-4"><dt className="mb-3 text-sm font-semibold">Схема пассажирских мест</dt><dd><SeatLayoutEditor vehicleId={id} /></dd></div> : null}
               {entity === "routes" || entity === "trips" ? (
                 <div className="py-3">
                   <dt className="mb-3 text-sm font-semibold">Дорога и GPS</dt>

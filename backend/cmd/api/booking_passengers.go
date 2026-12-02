@@ -121,7 +121,7 @@ func (app *application) bookingPassengers(w http.ResponseWriter, r *http.Request
 	defer tx.Rollback(r.Context())
 	var tripID, name, phone, status, tripStatus, pricing, currency string
 	var seats, capacity int
-	var price int64
+	var price, seatSurcharge int64
 	var raw []byte
 	var hold *time.Time
 	// Lock the trip before booking to serialize changes to different bookings too.
@@ -134,7 +134,7 @@ func (app *application) bookingPassengers(w http.ResponseWriter, r *http.Request
 		app.publicFailure(w, err)
 		return
 	}
-	err = tx.QueryRow(r.Context(), `SELECT b.seats,b.price_minor,b.currency,b.status,b.payment_hold_expires_at,b.custom_data,c.full_name,c.phone_e164,t.capacity,t.status,t.pricing_mode FROM bookings b JOIN customers c ON c.id=b.customer_id AND c.tenant_id=b.tenant_id JOIN trips t ON t.id=b.trip_id AND t.tenant_id=b.tenant_id WHERE b.id=$1 AND b.tenant_id=$2 FOR UPDATE OF b`, id, company.ID).Scan(&seats, &price, &currency, &status, &hold, &raw, &name, &phone, &capacity, &tripStatus, &pricing)
+	err = tx.QueryRow(r.Context(), `SELECT b.seats,b.price_minor,b.currency,b.status,b.payment_hold_expires_at,b.custom_data,c.full_name,c.phone_e164,`+publicSeatCapacitySQL+`,t.status,t.pricing_mode,COALESCE((b.custom_data->>'seat_surcharge_minor')::bigint,0) FROM bookings b JOIN customers c ON c.id=b.customer_id AND c.tenant_id=b.tenant_id JOIN trips t ON t.id=b.trip_id AND t.tenant_id=b.tenant_id WHERE b.id=$1 AND b.tenant_id=$2 FOR UPDATE OF b`, id, company.ID).Scan(&seats, &price, &currency, &status, &hold, &raw, &name, &phone, &capacity, &tripStatus, &pricing, &seatSurcharge)
 	if err != nil {
 		app.publicFailure(w, err)
 		return
@@ -185,7 +185,7 @@ func (app *application) bookingPassengers(w http.ResponseWriter, r *http.Request
 	}
 	nextPrice := price
 	if pricing == "per_passenger" && seats > 0 {
-		unit := price / int64(seats)
+		unit := max(0, price-seatSurcharge) / int64(seats)
 		if price > math.MaxInt64-unit {
 			reason = "Стоимость бронирования превышает допустимую сумму."
 		} else {
@@ -223,6 +223,18 @@ func (app *application) bookingPassengers(w http.ResponseWriter, r *http.Request
 					writeJSON(w, 400, map[string]string{"error": err.Error()})
 					return
 				}
+			}
+			// Explicit public seat choices stay pinned when staff adds another passenger.
+			if chosen, ok := custom["seat_ids"].([]any); ok && len(chosen) > 0 {
+				var seatID, label string
+				err = tx.QueryRow(r.Context(), `SELECT i.seat_id,i.label FROM trip_seat_inventory i WHERE i.trip_id=$1 AND NOT i.blocked AND NOT EXISTS(SELECT 1 FROM booking_seat_assignments a WHERE a.trip_id=i.trip_id AND a.seat_id=i.seat_id) ORDER BY i.surcharge_minor,i.row_index,i.column_index LIMIT 1`, tripID).Scan(&seatID, &label)
+				if err != nil {
+					writeJSON(w, 409, map[string]string{"error": "В рейсе нет свободных мест. Обновите список пассажиров."})
+					return
+				}
+				custom["seat_ids"] = append(chosen, seatID)
+				labels, _ := custom["seat_labels"].([]any)
+				custom["seat_labels"] = append(labels, label)
 			}
 			people = append(people, p)
 			seats++

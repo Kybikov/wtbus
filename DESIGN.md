@@ -255,3 +255,11 @@ The form language is softly squared and generously rounded: controls and navigat
 - **Don't** let a filter leave a stale vehicle-count context or hidden lane/card state behind.
 - **Don't** use decorative chart colors when a single load/progress value is being communicated.
 - **Don't** imply that the current dashboard data is live when the product is explicitly in demo mode.
+
+## Public passenger site
+
+The public `/site/[slug]` surface has its own cinematic travel composition: oversized VIVAT lettering, warm gold `#edbd4c`, green-black `#1d211e`, paper `#f2f1e9`, locally hosted Manrope, and a procedural minibus hero. The staff interface above remains unchanged. Marketing CSS is scoped; shared selects/date controls remain consistent. Account pages use a paper ticket composition and clear travel/payment details.
+
+Motion is decorative and never gates booking: deferred Three.js, capped resolution, no realtime shadows, on-demand damping, offscreen suspension, reduced-motion support and non-WebGL fallback. The vehicle geometry is illustrative; operator-configured seat plans are authoritative. See `docs/vivat-site-contract.md` for implemented behavior and `public/vivat/README.md` for asset provenance.
+
+Finish review: desktop and narrow mobile views inspected in the browser; real local search, premium-seat booking, account claim, enquiry creation and admin autosave verified. Remaining visual boundary: the hero is intentionally stylized, not a photoreal licensed CAD model. No unsupported comfort, certification or performance claims appear in the landing.

@@ -152,7 +152,7 @@ func (app *application) publicTrips(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, location)
 	rows, err := app.db.Query(r.Context(), `SELECT t.id::text,t.origin_name,t.destination_name,t.starts_at,t.ends_at,t.price_minor,t.currency,
- t.capacity-`+publicOccupiedSQL+` FROM trips t WHERE t.tenant_id=$1 AND t.origin_name=$2 AND t.destination_name=$3
+ `+publicSeatCapacitySQL+`-`+publicOccupiedSQL+` FROM trips t WHERE t.tenant_id=$1 AND t.origin_name=$2 AND t.destination_name=$3
  AND t.starts_at>=$4 AND t.starts_at<$5 AND `+publicSalePredicate+`
  ORDER BY t.starts_at LIMIT 200`, company.ID, origin, destination, start, start.AddDate(0, 0, 1))
 	if err != nil {
@@ -183,9 +183,9 @@ func (app *application) publicTrips(w http.ResponseWriter, r *http.Request) {
 		// preceding side never includes departed trips; each side is bounded.
 		nearby, queryErr := app.db.Query(r.Context(), `WITH eligible AS (
  SELECT t.id::text,t.origin_name,t.destination_name,t.starts_at,t.ends_at,t.price_minor,t.currency,
- t.capacity-`+publicOccupiedSQL+` AS available_seats FROM trips t
+ `+publicSeatCapacitySQL+`-`+publicOccupiedSQL+` AS available_seats FROM trips t
  WHERE t.tenant_id=$1 AND t.origin_name=$2 AND t.destination_name=$3 AND `+publicSalePredicate+`
- AND t.capacity-`+publicOccupiedSQL+` >= $6)
+ AND `+publicSeatCapacitySQL+`-`+publicOccupiedSQL+` >= $6)
  (SELECT * FROM eligible WHERE starts_at<$4 ORDER BY starts_at DESC,id LIMIT 3)
  UNION ALL
  (SELECT * FROM eligible WHERE starts_at>=$5 ORDER BY starts_at,id LIMIT 3)`, company.ID, origin, destination, start, start.AddDate(0, 0, 1), seats)
@@ -217,15 +217,17 @@ func (app *application) publicTrips(w http.ResponseWriter, r *http.Request) {
 }
 
 type publicBookingInput struct {
-	RequestKey       string            `json:"requestKey"`
-	TripID           string            `json:"tripId"`
-	QuotedPriceMinor int64             `json:"quotedPriceMinor"`
-	Seats            int16             `json:"seats"`
-	PassengerPhone   string            `json:"passengerPhone"`
-	Passengers       []publicPassenger `json:"passengers"`
-	PaymentMethod    string            `json:"paymentMethod"`
-	CustomData       map[string]any    `json:"customData"`
-	Consent          bool              `json:"consent"`
+	SeatIDs            []string          `json:"seatIds,omitempty"`
+	ExpectedTotalMinor *int64            `json:"expectedTotalMinor,omitempty"`
+	RequestKey         string            `json:"requestKey"`
+	TripID             string            `json:"tripId"`
+	QuotedPriceMinor   int64             `json:"quotedPriceMinor"`
+	Seats              int16             `json:"seats"`
+	PassengerPhone     string            `json:"passengerPhone"`
+	Passengers         []publicPassenger `json:"passengers"`
+	PaymentMethod      string            `json:"paymentMethod"`
+	CustomData         map[string]any    `json:"customData"`
+	Consent            bool              `json:"consent"`
 }
 
 type publicPassenger struct {
@@ -265,13 +267,16 @@ func normalizePublicPassengers(input *publicBookingInput, now time.Time) (bookin
 }
 
 type publicConfirmation struct {
-	RecordNumber string                     `json:"recordNumber"`
-	Reference    string                     `json:"reference"`
-	Status       string                     `json:"status"`
-	Seats        int16                      `json:"seats"`
-	PriceMinor   int64                      `json:"priceMinor"`
-	Currency     string                     `json:"currency"`
-	Payment      *publicPaymentConfirmation `json:"payment,omitempty"`
+	ClaimToken         string                     `json:"claimToken,omitempty"`
+	SeatLabels         []string                   `json:"seatLabels"`
+	SeatSurchargeMinor int64                      `json:"seatSurchargeMinor"`
+	RecordNumber       string                     `json:"recordNumber"`
+	Reference          string                     `json:"reference"`
+	Status             string                     `json:"status"`
+	Seats              int16                      `json:"seats"`
+	PriceMinor         int64                      `json:"priceMinor"`
+	Currency           string                     `json:"currency"`
+	Payment            *publicPaymentConfirmation `json:"payment,omitempty"`
 }
 
 type publicPaymentConfirmation struct {
@@ -390,6 +395,10 @@ func (app *application) publicCreateBooking(w http.ResponseWriter, r *http.Reque
 			app.publicFailure(w, err)
 			return
 		}
+		if err = fillPassengerConfirmation(r.Context(), tx, &result); err != nil {
+			app.publicFailure(w, err)
+			return
+		}
 		if err = tx.Commit(r.Context()); err != nil {
 			app.publicFailure(w, err)
 			return
@@ -437,6 +446,16 @@ func (app *application) publicCreateBooking(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Ціна рейсу потребує уточнення у перевізника."})
 		return
 	}
+	surcharge, seatLabels, seatErr := quoteSelectedSeats(r.Context(), tx, company.ID, input)
+	if seatErr != nil {
+		writeJSON(w, 409, map[string]string{"error": seatErr.Error()})
+		return
+	}
+	total += surcharge
+	if input.ExpectedTotalMinor != nil && *input.ExpectedTotalMinor != total {
+		writeJSON(w, 409, map[string]string{"error": "Ціна змінилася. Перевірте підсумок бронювання."})
+		return
+	}
 	var merchantName, iban, edrpou, bankName, bankMFO, bankEDRPOU string
 	if input.PaymentMethod == "bank_transfer" {
 		if currency != "UAH" {
@@ -479,6 +498,16 @@ func (app *application) publicCreateBooking(w http.ResponseWriter, r *http.Reque
 	}
 	custom["passenger_name"], custom["passenger_phone"], custom["passenger_birth_date"] = passenger.Name, passenger.Phone, passenger.BirthDate
 	custom["passengers"], custom["payment_method"] = input.Passengers, input.PaymentMethod
+	delete(custom, "seat_ids")
+	custom["seat_surcharge_minor"] = surcharge
+	if len(seatLabels) > 0 {
+		custom["seat_labels"] = seatLabels
+	} else {
+		delete(custom, "seat_labels")
+	}
+	if len(input.SeatIDs) > 0 {
+		custom["seat_ids"] = input.SeatIDs
+	}
 	data, _ := json.Marshal(custom)
 	bookingStatus := "cash_on_boarding"
 	var holdExpiresAt *time.Time
@@ -531,6 +560,10 @@ func (app *application) publicCreateBooking(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if _, err = tx.Exec(r.Context(), `INSERT INTO activity_events(tenant_id,actor_membership_id,actor_kind,action,entity_type,entity_id,details) SELECT $1,$2,'system','public_booking_created','booking',$3,jsonb_build_object('source','web','actorLabel','Пассажир · сайт','amountMinor',b.price_minor,'currency',b.currency,'changes',jsonb_build_array(jsonb_build_object('field','status','before',NULL,'after',b.status),jsonb_build_object('field','seats','before',NULL,'after',b.seats))) FROM bookings b WHERE b.id::text=$3 AND b.tenant_id=$1`, company.ID, actor, result.Reference); err != nil {
+		app.publicFailure(w, err)
+		return
+	}
+	if err = fillPassengerConfirmation(r.Context(), tx, &result); err != nil {
 		app.publicFailure(w, err)
 		return
 	}

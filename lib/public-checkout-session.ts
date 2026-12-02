@@ -67,6 +67,10 @@ export function restorePublicCheckout(
       priceMinor: c.priceMinor,
       currency: String(c.currency),
     }
+    if (Array.isArray(c.seatLabels) && c.seatLabels.length <= 20 && c.seatLabels.every((s) => typeof s === "string" && s.length <= 32))
+      confirmation.seatLabels = c.seatLabels
+    if (amount(c.seatSurchargeMinor)) confirmation.seatSurchargeMinor = c.seatSurchargeMinor
+    if (typeof c.claimToken === "string" && /^[A-Za-z0-9_-]{43,128}$/.test(c.claimToken)) confirmation.claimToken = c.claimToken
     if (c.payment !== undefined) {
       const p = c.payment
       if (

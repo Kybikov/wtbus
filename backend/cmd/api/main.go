@@ -170,6 +170,14 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/auth/me", app.updateProfile)
 	mux.HandleFunc("POST /api/v1/auth/logout", app.logout)
 	mux.HandleFunc("GET /api/v1/public/{slug}/catalog", app.publicCatalog)
+	mux.HandleFunc("GET /api/v1/public/{slug}/seats", app.publicSeats)
+	mux.HandleFunc("POST /api/v1/public/{slug}/portal/register", app.passengerAuth)
+	mux.HandleFunc("POST /api/v1/public/{slug}/portal/login", app.passengerAuth)
+	for _, endpoint := range []string{"GET /me", "GET /bookings", "POST /claim", "POST /logout"} {
+		parts := strings.SplitN(endpoint, " ", 2)
+		mux.HandleFunc(parts[0]+" /api/v1/public/{slug}/portal"+parts[1], app.passengerPortal)
+	}
+	mux.HandleFunc("POST /api/v1/public/{slug}/transfer-requests", app.publicTransferRequest)
 	mux.HandleFunc("GET /api/v1/public/{slug}/trips", app.publicTrips)
 	mux.HandleFunc("POST /api/v1/public/{slug}/bookings", app.publicCreateBooking)
 	mux.HandleFunc("GET /api/v1/public/{slug}/payments/{bookingID}", app.publicPaymentStatus)
@@ -187,6 +195,8 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/me/notification-preferences", staff(app.notificationDeliverySettings))
 	operations := app.requireRoles("owner", "admin", "dispatcher")
 	managers := app.requireRoles("owner", "admin")
+	mux.HandleFunc("GET /api/v1/tenants/{slug}/seat-layouts", operations(app.seatLayouts))
+	mux.HandleFunc("PUT /api/v1/tenants/{slug}/seat-layouts", operations(app.requireActiveSubscription(app.seatLayouts)))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/record-number-settings", managers(app.recordNumberSettings))
 	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/record-number-settings", managers(app.requireActiveSubscription(app.recordNumberSettings)))
 	owners := app.requireRoles("owner")
@@ -4325,6 +4335,9 @@ var reservedBookingCustomFieldKeys = map[string]struct{}{
 	"passenger_birth_date": {},
 	"passengers":           {},
 	"payment_method":       {},
+	"seat_ids":             {},
+	"seat_labels":          {},
+	"seat_surcharge_minor": {},
 }
 
 func isCustomFieldEntity(entity string) bool {
@@ -5257,22 +5270,22 @@ type updateBookingRequest struct {
 }
 
 type individualTransferRequestListItem struct {
-	ID                   string    `json:"id"`
-	CustomerID           string    `json:"customerId"`
-	TelegramID           *int64    `json:"telegramId,omitempty"`
-	Status               string    `json:"status"`
-	Origin               string    `json:"origin"`
-	Destination          string    `json:"destination"`
-	RequestedDepartureAt time.Time `json:"requestedDepartureAt"`
-	PassengerName        string    `json:"passengerName"`
-	PassengerPhone       string    `json:"passengerPhone"`
-	PassengerBirthDate   time.Time `json:"passengerBirthDate"`
-	Seats                int16     `json:"seats"`
-	Comment              string    `json:"comment,omitempty"`
-	OperatorNote         string    `json:"operatorNote,omitempty"`
-	CreatedAt            time.Time `json:"createdAt"`
-	UpdatedAt            time.Time `json:"updatedAt"`
-	BookingID            *string   `json:"bookingId,omitempty"`
+	ID                   string     `json:"id"`
+	CustomerID           string     `json:"customerId"`
+	TelegramID           *int64     `json:"telegramId,omitempty"`
+	Status               string     `json:"status"`
+	Origin               string     `json:"origin"`
+	Destination          string     `json:"destination"`
+	RequestedDepartureAt time.Time  `json:"requestedDepartureAt"`
+	PassengerName        string     `json:"passengerName"`
+	PassengerPhone       string     `json:"passengerPhone"`
+	PassengerBirthDate   *time.Time `json:"passengerBirthDate"`
+	Seats                int16      `json:"seats"`
+	Comment              string     `json:"comment,omitempty"`
+	OperatorNote         string     `json:"operatorNote,omitempty"`
+	CreatedAt            time.Time  `json:"createdAt"`
+	UpdatedAt            time.Time  `json:"updatedAt"`
+	BookingID            *string    `json:"bookingId,omitempty"`
 }
 
 type updateIndividualTransferRequestRequest struct {

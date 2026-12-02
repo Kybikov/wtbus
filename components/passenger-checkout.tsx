@@ -17,6 +17,12 @@ import {
 } from "lucide-react"
 import { formatPhoneNumberIntl } from "react-phone-number-input"
 import Wizard2 from "@/components/wizard-2"
+import { SeatPicker } from "@/components/seat-picker"
+import {
+  seatSelectionError,
+  seatSurcharge,
+  type PublicSeatLayout,
+} from "@/lib/seat-layout"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DatePicker } from "@/components/ui/date-picker"
@@ -37,6 +43,7 @@ import {
 } from "@/lib/booking-checkout"
 import {
   publicBookingFetch,
+  PublicBookingError,
   travelDay,
   travelDate,
   travelMoney,
@@ -143,12 +150,62 @@ export function PassengerCheckout({
   )
   const [checkedAt, setCheckedAt] = useState(() => Date.now())
   const [paymentCheckError, setPaymentCheckError] = useState("")
+  const [seatLayout, setSeatLayout] = useState<PublicSeatLayout | null>(null)
+  const [selectedSeats, setSelectedSeats] = useState<string[]>([])
+  const [seatLoadError, setSeatLoadError] = useState("")
+  const [seatReload, setSeatReload] = useState(0)
+  const [seatLoading, setSeatLoading] = useState(!initialConfirmation)
+  useEffect(() => {
+    if (initialConfirmation) return
+    let active = true
+    publicBookingFetch<PublicSeatLayout | { item: PublicSeatLayout }>(
+      slug,
+      `seats?tripId=${encodeURIComponent(trip.id)}`
+    )
+      .then((result) => {
+        if (!active) return
+        const layout = "item" in result ? result.item : result
+        setSeatLayout(layout)
+        setSeatLoadError("")
+        setSelectedSeats((current) =>
+          current.filter((id) =>
+            layout.seats.some(
+              (seat) => seat.id === id && seat.status === "available"
+            )
+          )
+        )
+      })
+      .catch(() => {
+        if (active)
+          setSeatLoadError(
+            "Не вдалося перевірити вільні місця. Спробуйте ще раз перед бронюванням."
+          )
+      })
+      .finally(() => {
+        if (active) setSeatLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [slug, trip.id, initialConfirmation, seatReload])
   const request = useRef<{ fingerprint: string; key: string } | null>(null)
   const inFlight = useRef(false)
   const submissionStarted = useRef(false)
   const today = travelDay(new Date(), "UTC")
   const oldest = `${Number(today.slice(0, 4)) - 125}${today.slice(4)}`
-  const total = confirmation?.priceMinor ?? trip.priceMinor * seats
+  const supplement =
+    confirmation?.seatSurchargeMinor ??
+    (seatLayout?.enabled ? seatSurcharge(seatLayout.seats, selectedSeats) : 0)
+  const total =
+    confirmation?.priceMinor ??
+    (seatLayout?.enabled ? seatLayout.basePriceMinor : trip.priceMinor) *
+      seats +
+      supplement
+  const seatLabels =
+    confirmation?.seatLabels ??
+    selectedSeats.map(
+      (id) => seatLayout?.seats.find((seat) => seat.id === id)?.label ?? ""
+    )
   const paymentLabel = paymentLabels[paymentMethod] ?? "Не вибрано"
   const paymentCheckoutToken = confirmation?.payment?.checkoutToken
   const paymentStatus = confirmation?.payment?.status
@@ -193,6 +250,25 @@ export function PassengerCheckout({
     clearError(`passenger-${index}-${field}`)
   }
   function review() {
+    if (
+      seatLoading ||
+      seatLoadError ||
+      !seatLayout ||
+      seatLayout.tripId !== trip.id
+    ) {
+      setError(
+        seatLoading
+          ? "Зачекайте, перевіряємо вільні місця."
+          : seatLoadError || "Перевірте доступність місць."
+      )
+      return
+    }
+    const selectionError = seatSelectionError(seatLayout, selectedSeats, seats)
+    if (selectionError) {
+      setError(selectionError)
+      document.getElementById("seat-picker")?.focus()
+      return
+    }
     const next = validateCheckout({
       passengers,
       seats,
@@ -220,7 +296,12 @@ export function PassengerCheckout({
     setError("")
     const data = {
       tripId: trip.id,
-      quotedPriceMinor: trip.priceMinor,
+      quotedPriceMinor: seatLayout?.enabled
+        ? seatLayout.basePriceMinor
+        : trip.priceMinor,
+      ...(seatLayout?.enabled
+        ? { seatIds: selectedSeats, expectedTotalMinor: total }
+        : {}),
       seats,
       passengers: passengers.map(({ firstName, lastName, birthDate }) => ({
         firstName: firstName.trim(),
@@ -249,6 +330,13 @@ export function PassengerCheckout({
       setStep(3)
       window.scrollTo({ top: 0 })
     } catch (failure) {
+      if (failure instanceof PublicBookingError && failure.status === 409) {
+        setStep(1)
+        setConsent(false)
+        setSeatLoading(true)
+        setSeatReload((value) => value + 1)
+        request.current = null
+      }
       setError(
         failure instanceof Error &&
           !["TimeoutError", "AbortError", "TypeError"].includes(failure.name)
@@ -362,6 +450,20 @@ export function PassengerCheckout({
       </p>
       <Separator className="my-5" />
       <dl className="space-y-4 text-sm">
+        {seatLabels.length > 0 && (
+          <div>
+            <dt className="text-muted-foreground">Обрані місця</dt>
+            <dd className="mt-1 font-semibold">{seatLabels.join(", ")}</dd>
+          </div>
+        )}
+        {supplement > 0 && (
+          <div>
+            <dt className="text-muted-foreground">Доплата за вибір місць</dt>
+            <dd className="mt-1 font-semibold">
+              {travelMoney(supplement, confirmation?.currency ?? trip.currency)}
+            </dd>
+          </div>
+        )}
         <div className="flex justify-between gap-3">
           <dt>Місць</dt>
           <dd className="font-semibold">{seats}</dd>
@@ -423,6 +525,37 @@ export function PassengerCheckout({
           }}
           className="space-y-7"
         >
+          {seatLoading ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Перевіряємо вільні місця…
+            </p>
+          ) : seatLoadError ? (
+            <div role="alert">
+              <p className="text-sm text-destructive">{seatLoadError}</p>
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-2"
+                onClick={() => {
+                  setSeatLoading(true)
+                  setSeatReload((value) => value + 1)
+                }}
+              >
+                Перевірити місця ще раз
+              </Button>
+            </div>
+          ) : seatLayout?.enabled ? (
+            <SeatPicker
+              layout={seatLayout}
+              selected={selectedSeats}
+              count={seats}
+              onChange={setSelectedSeats}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Конкретні місця для цього рейсу визначаються під час посадки.
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">
               Пасажири{" "}
@@ -731,6 +864,7 @@ export function PassengerCheckout({
               >
                 <p className="text-xs text-muted-foreground">
                   Пасажир {index + 1}
+                  {seatLabels[index] ? ` · місце ${seatLabels[index]}` : ""}
                 </p>
                 <p className="mt-1 font-semibold break-words">
                   {person.firstName.trim()} {person.lastName.trim()}
@@ -1025,6 +1159,14 @@ export function PassengerCheckout({
           >
             Зберегти / роздрукувати
           </Button>
+          {confirmation.claimToken && (
+            <a
+              className={`${buttonVariants({ variant: "outline" })} mt-5 ml-0 sm:ml-2`}
+              href={`/site/${encodeURIComponent(slug)}/account#booking=${encodeURIComponent(confirmation.reference)}&claim=${encodeURIComponent(confirmation.claimToken)}`}
+            >
+              Додати до моїх поїздок
+            </a>
+          )}
           <p className="mt-5 text-sm text-muted-foreground">
             {paymentUnavailable
               ? "Оберіть інший рейс, щоб створити нове бронювання."

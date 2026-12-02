@@ -497,12 +497,12 @@ function VivatSidebar({
         </SidebarContent>
         <SidebarFooter className="gap-3 px-4 pb-5">
           <Link
-            href={`/book/${encodeURIComponent(brand.tenantSlug)}`}
+            href={`/site/${encodeURIComponent(brand.tenantSlug)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="w-fit px-3 text-xs text-muted-foreground underline-offset-4 hover:underline"
           >
-            Страница бронирования ↗
+            Сайт перевозчика ↗
           </Link>
           <Link
             href="/profile"
@@ -558,15 +558,15 @@ function VivatSidebar({
       </SidebarContent>
       <SidebarFooter className="px-4 pb-4">
         <Link
-          href={`/book/${encodeURIComponent(brand.tenantSlug)}`}
+          href={`/site/${encodeURIComponent(brand.tenantSlug)}`}
           target="_blank"
           rel="noopener noreferrer"
-          title="Страница бронирования"
-          aria-label="Страница бронирования"
+          title="Сайт перевозчика"
+          aria-label="Сайт перевозчика"
           className="w-fit text-xs text-muted-foreground underline-offset-4 group-data-[collapsible=icon]:text-center hover:text-foreground hover:underline"
         >
           <span className="group-data-[collapsible=icon]:hidden">
-            Страница бронирования{" "}
+            Сайт перевозчика{" "}
           </span>
           ↗
         </Link>

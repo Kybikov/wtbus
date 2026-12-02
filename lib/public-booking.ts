@@ -1,7 +1,10 @@
 export const publicTenantPattern = /^[a-z0-9-]{3,63}$/
 
 export function isPublicBookingPath(pathname: string) {
-  return /^\/book(?:\/[a-z0-9-]{3,63})?\/?$/.test(pathname)
+  return (
+    /^\/book(?:\/[a-z0-9-]{3,63})?\/?$/.test(pathname) ||
+    /^\/site\/[a-z0-9-]{3,63}(?:\/account)?\/?$/.test(pathname)
+  )
 }
 
 export type PublicTrip = {
@@ -42,6 +45,9 @@ export type PublicPayment = {
   paymentUrl: string
 }
 export type PublicConfirmation = {
+  seatLabels?: string[]
+  seatSurchargeMinor?: number
+  claimToken?: string
   recordNumber?: string
   reference: string
   status: string
@@ -95,6 +101,15 @@ export function departureMinute(trip: PublicTrip, timezone: string) {
   )
 }
 
+export class PublicBookingError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = "PublicBookingError"
+    this.status = status
+  }
+}
+
 export async function publicBookingFetch<T>(
   slug: string,
   path: string,
@@ -110,10 +125,11 @@ export async function publicBookingFetch<T>(
   )
   const data = await response.json()
   if (!response.ok)
-    throw new Error(
+    throw new PublicBookingError(
       typeof data.error === "string"
         ? data.error
-        : "Не вдалося виконати запит. Спробуйте ще раз."
+        : "Не вдалося виконати запит. Спробуйте ще раз.",
+      response.status
     )
   return data as T
 }

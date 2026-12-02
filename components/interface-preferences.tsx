@@ -7,6 +7,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useLayoutPreferences } from "@/components/layout-preferences-provider"
 import { sessionFetch } from "@/lib/session-navigation"
 import { cn } from "@/lib/utils"
+import { isPublicBookingPath } from "@/lib/public-booking"
 import { defaultInterfacePreferences } from "@/lib/layout-preferences"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
@@ -175,8 +176,7 @@ export function InterfacePreferencesProvider({
   if (
     path === "/login" ||
     path === "/offline" ||
-    path === "/book" ||
-    path.startsWith("/book/")
+    isPublicBookingPath(path)
   )
     return children
   return <InterfacePreferencesState>{children}</InterfacePreferencesState>
