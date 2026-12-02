@@ -73,7 +73,7 @@ func TestDeveloperDeletionPostgres(t *testing.T) {
 	}
 	customer := row(`INSERT INTO customers(tenant_id,full_name,phone_e164) VALUES($1,'Delete passenger','+380501234567') RETURNING id::text`, company)
 	foreign := row(`INSERT INTO customers(tenant_id,phone_e164) VALUES($1,'+380501234568') RETURNING id::text`, other)
-	for _, role := range []string{"owner", "admin", "dispatcher", "driver"} {
+	for _, role := range []string{"admin", "dispatcher", "driver"} {
 		who := actor
 		who.Role = role
 		request("GET", "customers", customer, nil, who, 403)
@@ -89,7 +89,7 @@ func TestDeveloperDeletionPostgres(t *testing.T) {
 	exec(`UPDATE customers SET full_name='Changed after preview' WHERE id=$1`, customer)
 	request("DELETE", "customers", customer, map[string]string{"token": stale.Token}, actor, 409)
 
-	// Full access also applies to inactive subscriptions, without granting other roles a bypass.
+	// Expired workspace access blocks business mutations for all roles.
 	for _, role := range []string{"developer", "owner", "dispatcher"} {
 		who := actor
 		who.Role = role
@@ -99,7 +99,7 @@ func TestDeveloperDeletionPostgres(t *testing.T) {
 		r = r.WithContext(context.WithValue(ctx, identityContextKey{}, who))
 		w := httptest.NewRecorder()
 		app.requireActiveSubscription(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(204) })(w, r)
-		if called != (role == "developer") {
+		if called || w.Code != 402 {
 			t.Fatalf("subscription bypass role %s", role)
 		}
 	}

@@ -8,7 +8,7 @@ import { isPublicBookingPath } from "@/lib/public-booking"
 export function SessionMonitor() {
   const pathname = usePathname()
   const publicPage =
-    pathname === "/login" ||
+    ["/login", "/invite"].includes(pathname) ||
     pathname.startsWith("/offline") ||
     isPublicBookingPath(pathname)
   useEffect(() => {
@@ -24,13 +24,22 @@ export function SessionMonitor() {
         return
       pending = true
       try {
-        await sessionFetch("/api/auth/me", {
+        const response = await sessionFetch("/api/auth/me", {
           cache: "no-store",
           signal: AbortSignal.any([
             controller.signal,
             AbortSignal.timeout(10_000),
           ]),
         })
+        if (response.ok && !controller.signal.aborted) {
+          const identity = await response.json()
+          if (typeof identity.workspaceReadOnly === "boolean")
+            window.dispatchEvent(
+              new CustomEvent("vivat:workspace-read-only", {
+                detail: identity.workspaceReadOnly,
+              })
+            )
+        }
       } catch {
         // Losing connectivity does not end a session. Check again on reconnect.
       } finally {
@@ -41,11 +50,16 @@ export function SessionMonitor() {
     const timer = window.setInterval(() => void check(), 60_000)
     document.addEventListener("visibilitychange", check)
     window.addEventListener("online", check)
+    const reloadWorkspace = (event: StorageEvent) => {
+      if (event.key === "vivat:workspace-change") window.location.replace("/")
+    }
+    window.addEventListener("storage", reloadWorkspace)
     return () => {
       controller.abort()
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", check)
       window.removeEventListener("online", check)
+      window.removeEventListener("storage", reloadWorkspace)
     }
   }, [publicPage])
   return null

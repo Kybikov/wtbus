@@ -116,7 +116,7 @@ export function SettingsWorkspace({
   children: ReactNode
 }) {
   const router = useRouter()
-  const visible = sections.filter(
+  const allowed = sections.filter(
     (s) => !s.roles || (!!role && s.roles.includes(role))
   )
   return (
@@ -127,7 +127,7 @@ export function SettingsWorkspace({
           aria-label="Раздел настроек"
           value={active}
           onValueChange={(href) => router.push(href)}
-          options={visible.map((section) => ({
+          options={allowed.map((section) => ({
             value: section.href,
             label: section.label,
           }))}
@@ -136,9 +136,9 @@ export function SettingsWorkspace({
       </div>
       <aside className="workspace-panel sticky top-0 hidden min-w-0 p-2 xl:block">
         <nav aria-label="Разделы настроек" className="min-w-0 space-y-1">
-          {visible.map((s, i) => (
+          {allowed.map((s, i) => (
             <div key={s.href} className="shrink-0 xl:shrink">
-              {i === 0 || visible[i - 1].group !== s.group ? (
+              {i === 0 || allowed[i - 1].group !== s.group ? (
                 <p className="hidden px-3 pt-4 pb-2 text-xs text-muted-foreground xl:block">
                   {s.group}
                 </p>

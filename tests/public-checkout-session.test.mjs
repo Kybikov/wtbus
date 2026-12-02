@@ -11,6 +11,19 @@ function receipt() {
   }
 }
 
+test("bank return preserves selected segment stops and seat receipt", () => {
+  const value = receipt()
+  Object.assign(value.trip, { partial: true, pickup: "Central stop", dropoff: "Airport" })
+  Object.assign(value.confirmation, { seatLabels: ["1", "2"], seatSurchargeMinor: 2000, claimToken: "b".repeat(43) })
+  const saved = restorePublicCheckout(JSON.stringify(value), now)
+  assert.equal(saved.trip.partial, true)
+  assert.equal(saved.trip.pickup, "Central stop")
+  assert.equal(saved.trip.dropoff, "Airport")
+  assert.deepEqual(saved.confirmation.seatLabels, ["1", "2"])
+  assert.equal(saved.confirmation.seatSurchargeMinor, 2000)
+  assert.equal(saved.confirmation.claimToken, "b".repeat(43))
+})
+
 test("receipt restores the company booking number without changing the internal reference", () => {
   const value = receipt()
   value.confirmation.recordNumber = "BK-00042"

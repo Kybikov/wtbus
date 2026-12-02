@@ -117,6 +117,9 @@ export function restorePublicCheckout(
         priceMinor: t.priceMinor,
         currency: String(t.currency),
         availableSeats: 0,
+        ...(typeof t.pickup === "string" ? { pickup: t.pickup } : {}),
+        ...(typeof t.dropoff === "string" ? { dropoff: t.dropoff } : {}),
+        ...(typeof t.partial === "boolean" ? { partial: t.partial } : {}),
       },
       confirmation,
     }

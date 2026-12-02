@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"github.com/vivat-bus/tms/internal/bookingrules"
 	"net/http"
 	"regexp"
 	"strings"
@@ -15,6 +16,11 @@ import (
 const publicSeatCapacitySQL = `LEAST(t.capacity,COALESCE(
  (SELECT count(*) FILTER(WHERE NOT i.blocked) FROM trip_seat_inventory i WHERE i.trip_id=t.id GROUP BY i.trip_id),
  (SELECT (SELECT count(*) FROM jsonb_array_elements(l.seats) s WHERE NOT COALESCE((s->>'blocked')::boolean,false)) FROM vehicle_seat_layouts l WHERE l.vehicle_id=t.vehicle_id AND l.tenant_id=t.tenant_id AND l.enabled),t.capacity))`
+
+// A numbered seat must remain free throughout the selected interval, not merely
+// on its busiest leg (different occupied seats on adjacent legs can fragment it).
+const publicSegmentAvailabilitySQL = `GREATEST(0,LEAST(` + publicSeatCapacitySQL + `-` + bookingrules.SegmentOccupiedSQL + `,COALESCE(
+ (SELECT count(*) FILTER(WHERE NOT i.blocked AND NOT EXISTS(SELECT 1 FROM booking_seat_assignments a JOIN bookings b ON b.id=a.booking_id WHERE a.trip_id=i.trip_id AND a.seat_id=i.seat_id AND a.leg_from<s.to_stop AND a.leg_to>s.from_stop AND (workflow_status_phase(b.tenant_id,'bookings',b.status) IN ('pending','confirmed') OR (workflow_status_phase(b.tenant_id,'bookings',b.status)='awaiting_payment' AND b.payment_hold_expires_at>now())))) FROM trip_seat_inventory i WHERE i.trip_id=t.id GROUP BY i.trip_id),t.capacity)))`
 
 type siteSeat struct {
 	ID             string `json:"id"`
@@ -43,20 +49,34 @@ type publicSeatMap struct {
 	Seats          []siteSeat `json:"seats"`
 }
 
-func readSeatMap(ctx context.Context, tx pgx.Tx, tenant, trip string) (publicSeatMap, error) {
+func readSeatMap(ctx context.Context, tx pgx.Tx, tenant, trip, origin, destination string) (publicSeatMap, error) {
 	result := publicSeatMap{TripID: trip, Seats: []siteSeat{}}
 	var saleable bool
-	err := tx.QueryRow(ctx, `SELECT COALESCE(v.name,''),t.currency,t.price_minor,GREATEST(t.capacity-`+publicOccupiedSQL+`,0),(`+publicSalePredicate+`) FROM trips t LEFT JOIN vehicles v ON v.id=t.vehicle_id AND v.tenant_id=t.tenant_id WHERE t.id=$1 AND t.tenant_id=$2 FOR UPDATE OF t`, trip, tenant).Scan(&result.VehicleName, &result.Currency, &result.BasePriceMinor, &result.AvailableSeats, &saleable)
+	var capacity int
+	err := tx.QueryRow(ctx, `SELECT COALESCE(v.name,''),t.currency,t.capacity,(`+publicSalePredicate+`) FROM trips t LEFT JOIN vehicles v ON v.id=t.vehicle_id AND v.tenant_id=t.tenant_id WHERE t.id=$1 AND t.tenant_id=$2 FOR UPDATE OF t`, trip, tenant).Scan(&result.VehicleName, &result.Currency, &capacity, &saleable)
 	if err != nil {
 		return result, err
 	}
 	if !saleable {
 		return result, errors.New("Цей рейс недоступний для бронювання.")
 	}
+	segment, err := bookingrules.FindSegment(ctx, tx, tenant, trip, origin, destination)
+	if err != nil {
+		return result, err
+	}
+	from, to := 0, 32767
+	if segment.From != nil {
+		from = *segment.From
+	}
+	if segment.To != nil {
+		to = *segment.To
+	}
+	result.BasePriceMinor = segment.Price
+	result.AvailableSeats = max(0, capacity-segment.Occupied)
 	if _, err = tx.Exec(ctx, `SELECT refresh_trip_seats($1)`, trip); err != nil {
 		return result, err
 	}
-	rows, err := tx.Query(ctx, `SELECT i.seat_id,i.label,i.row_index,i.column_index,i.kind,i.surcharge_minor,i.blocked,i.currency,EXISTS(SELECT 1 FROM booking_seat_assignments a WHERE a.trip_id=i.trip_id AND a.seat_id=i.seat_id) FROM trip_seat_inventory i WHERE i.trip_id=$1 ORDER BY i.row_index,i.column_index`, trip)
+	rows, err := tx.Query(ctx, `SELECT i.seat_id,i.label,i.row_index,i.column_index,i.kind,i.surcharge_minor,i.blocked,i.currency,EXISTS(SELECT 1 FROM booking_seat_assignments a WHERE a.trip_id=i.trip_id AND a.seat_id=i.seat_id AND a.leg_from<$3 AND a.leg_to>$2) FROM trip_seat_inventory i WHERE i.trip_id=$1 ORDER BY i.row_index,i.column_index`, trip, from, to)
 	if err != nil {
 		return result, err
 	}
@@ -107,7 +127,7 @@ func (app *application) publicSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	result, err := readSeatMap(r.Context(), tx, company.ID, trip)
+	result, err := readSeatMap(r.Context(), tx, company.ID, trip, strings.TrimSpace(r.URL.Query().Get("origin")), strings.TrimSpace(r.URL.Query().Get("destination")))
 	if err != nil {
 		app.log.Error("public seat map", "error", err)
 		http.Error(w, "Рейс або схема місць недоступні.", 409)
@@ -248,7 +268,7 @@ func validateSiteLayout(layout siteLayout, capacity int) error {
 	return nil
 }
 func quoteSelectedSeats(ctx context.Context, tx pgx.Tx, tenant string, input publicBookingInput) (int64, []string, error) {
-	m, err := readSeatMap(ctx, tx, tenant, input.TripID)
+	m, err := readSeatMap(ctx, tx, tenant, input.TripID, input.Origin, input.Destination)
 	if err != nil {
 		return 0, nil, err
 	}

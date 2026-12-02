@@ -150,7 +150,7 @@ func (app *application) bookingPassengers(w http.ResponseWriter, r *http.Request
 	people := bookingManifest(custom, seats, name, phone)
 	originalSeats, originalPrice := seats, price
 	var occupied int
-	err = tx.QueryRow(r.Context(), `SELECT coalesce(sum(b.seats),0) FROM bookings b WHERE b.tenant_id=$1 AND b.trip_id=$2 AND (workflow_status_phase(b.tenant_id,'bookings',b.status) IN ('pending','confirmed','completed') OR (workflow_status_phase(b.tenant_id,'bookings',b.status)='awaiting_payment' AND b.payment_hold_expires_at>now()))`, company.ID, tripID).Scan(&occupied)
+	err = tx.QueryRow(r.Context(), `SELECT trip_occupied_seats(t,COALESCE(b.segment_from,0),b.segment_to,true) FROM bookings b JOIN trips t ON t.id=b.trip_id AND t.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND b.id=$2`, company.ID, id).Scan(&occupied)
 	if err != nil {
 		app.publicFailure(w, err)
 		return
@@ -227,7 +227,7 @@ func (app *application) bookingPassengers(w http.ResponseWriter, r *http.Request
 			// Explicit public seat choices stay pinned when staff adds another passenger.
 			if chosen, ok := custom["seat_ids"].([]any); ok && len(chosen) > 0 {
 				var seatID, label string
-				err = tx.QueryRow(r.Context(), `SELECT i.seat_id,i.label FROM trip_seat_inventory i WHERE i.trip_id=$1 AND NOT i.blocked AND NOT EXISTS(SELECT 1 FROM booking_seat_assignments a WHERE a.trip_id=i.trip_id AND a.seat_id=i.seat_id) ORDER BY i.surcharge_minor,i.row_index,i.column_index LIMIT 1`, tripID).Scan(&seatID, &label)
+				err = tx.QueryRow(r.Context(), `SELECT i.seat_id,i.label FROM trip_seat_inventory i CROSS JOIN bookings b WHERE i.trip_id=$1 AND b.id=$2 AND NOT i.blocked AND NOT EXISTS(SELECT 1 FROM booking_seat_assignments a WHERE a.trip_id=i.trip_id AND a.seat_id=i.seat_id AND a.leg_from<COALESCE(b.segment_to,32767) AND a.leg_to>COALESCE(b.segment_from,0)) ORDER BY i.surcharge_minor,i.row_index,i.column_index LIMIT 1`, tripID, id).Scan(&seatID, &label)
 				if err != nil {
 					writeJSON(w, 409, map[string]string{"error": "В рейсе нет свободных мест. Обновите список пассажиров."})
 					return

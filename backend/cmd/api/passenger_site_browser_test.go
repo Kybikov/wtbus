@@ -26,6 +26,9 @@ func TestPassengerSiteBrowserFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := f.row(`INSERT INTO routes(tenant_id,name,origin_name,destination_name,currency,default_price_minor) VALUES($1,'Київ → Варшава','Київ','Варшава','EUR',10000) RETURNING id::text`, f.tenant)
+	if _, err := f.app.db.Exec(ctx, `UPDATE routes SET itinerary='{"stops":[{"city":"Люблін","address":"Люблін, автовокзал","minutes":120}],"fares":[{"from":0,"to":1,"priceMinor":6000},{"from":1,"to":2,"priceMinor":4000}]}' WHERE id=$1`, route); err != nil {
+		t.Fatal(err)
+	}
 	_, err := f.app.db.Exec(ctx, `UPDATE trips SET route_id=$1,origin_name='Київ',destination_name='Варшава',starts_at='2026-12-20 09:00:00+02',ends_at='2026-12-20 21:00:00+01',navigation='{"startLabel":"Київ, Центральний автовокзал","endLabel":"Варшава, Західний автовокзал"}' WHERE id=$2`, route, f.trip)
 	if err != nil {
 		t.Fatal(err)

@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/vivat-bus/tms/internal/bookingrules"
 	"github.com/vivat-bus/tms/internal/customerexport"
 	"github.com/vivat-bus/tms/internal/customerimport"
 	"github.com/vivat-bus/tms/internal/ibanpayment"
@@ -167,6 +168,21 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", app.login)
 	mux.HandleFunc("POST /api/v1/auth/select-company", app.selectCompany)
 	mux.HandleFunc("GET /api/v1/auth/me", app.me)
+	mux.HandleFunc("GET /api/v1/auth/workspaces", app.workspaces)
+	mux.HandleFunc("POST /api/v1/auth/workspaces", app.workspaces)
+	mux.HandleFunc("POST /api/v1/auth/invitations/preview", app.redeemWorkspaceInvitation)
+	mux.HandleFunc("POST /api/v1/auth/invitations/accept", app.redeemWorkspaceInvitation)
+	mux.HandleFunc("GET /api/v1/platform/plan", app.requirePlatformAdmin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"monthlyMinor": workspaceMonthlyMinor, "currency": "UAH"})
+	}))
+	mux.HandleFunc("GET /api/v1/platform/workspaces", app.requirePlatformAdmin(app.platformWorkspaces))
+	mux.HandleFunc("POST /api/v1/platform/workspaces", app.requirePlatformAdmin(app.provisionTenant))
+	mux.HandleFunc("GET /api/v1/platform/workspaces/{slug}", app.requirePlatformAdmin(app.platformWorkspace))
+	mux.HandleFunc("PATCH /api/v1/platform/workspaces/{slug}", app.requirePlatformAdmin(app.platformWorkspace))
+	mux.HandleFunc("POST /api/v1/platform/workspaces/{slug}/payments", app.requirePlatformAdmin(app.platformWorkspacePayment))
+	mux.HandleFunc("PATCH /api/v1/platform/workspaces/{slug}/owner", app.requirePlatformAdmin(app.setPlatformWorkspaceOwner))
+	mux.HandleFunc("GET /api/v1/platform/clients", app.requirePlatformAdmin(app.platformClients))
+	mux.HandleFunc("PATCH /api/v1/platform/clients/{owner}", app.requirePlatformAdmin(app.updatePlatformClient))
 	mux.HandleFunc("PATCH /api/v1/auth/me", app.updateProfile)
 	mux.HandleFunc("POST /api/v1/auth/logout", app.logout)
 	mux.HandleFunc("GET /api/v1/public/{slug}/catalog", app.publicCatalog)
@@ -198,12 +214,12 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/seat-layouts", operations(app.seatLayouts))
 	mux.HandleFunc("PUT /api/v1/tenants/{slug}/seat-layouts", operations(app.requireActiveSubscription(app.seatLayouts)))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/record-number-settings", managers(app.recordNumberSettings))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/record-number-settings", managers(app.requireActiveSubscription(app.recordNumberSettings)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/record-number-settings", managers(app.recordNumberSettings))
 	owners := app.requireRoles("owner")
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/entity-details/{entity}/{recordID}", operations(app.entityDetails))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/record-number-search", operations(app.searchRecordNumbers))
 	for _, method := range []string{"GET", "DELETE"} {
-		mux.HandleFunc(method+" /api/v1/tenants/{slug}/entity-details/{entity}/{recordID}/deletion", app.requireRoles("developer")(app.entityDeletion))
+		mux.HandleFunc(method+" /api/v1/tenants/{slug}/entity-details/{entity}/{recordID}/deletion", owners(app.entityDeletion))
 	}
 	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
 		mux.HandleFunc(method+" /api/v1/tenants/{slug}/entity-views", operations(app.entityViews))
@@ -212,65 +228,71 @@ func (app *application) routes() http.Handler {
 	drivers := app.requireRoles("driver")
 	tripOperators := staff
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/workspace", staff(app.moneyWorkspace))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/workspace", staff(app.requireActiveSubscription(app.moneyWorkspace)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/workspace", staff(app.moneyWorkspace))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/booking-payments", staff(app.bookingPayments))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/trips", staff(app.tripMoney))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/trips/{tripID}/crew", staff(app.tripCrew))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/trips/{tripID}/crew", staff(app.requireActiveSubscription(app.tripCrew)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/trips/{tripID}/crew", staff(app.tripCrew))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/me/trips", staff(app.myCrewTrips))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/crew-payroll", staff(app.crewPayroll))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/crew-payroll", staff(app.requireActiveSubscription(app.crewPayroll)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/crew-payroll", staff(app.crewPayroll))
 	mux.HandleFunc("GET /api/v1/me/preferences", staff(app.getUserPreferences))
 	mux.HandleFunc("PATCH /api/v1/me/preferences", staff(app.updateUserPreferences))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/trips", operations(app.listTrips))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/dashboard", operations(app.dashboardSummary))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/statistics", app.requireRoles("owner", "admin", "dispatcher", "accountant")(app.statistics))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/trips", operations(app.requireActiveSubscription(app.createTrip)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/trips/schedule", operations(app.requireActiveSubscription(app.createTripSchedule)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/trips", operations(app.createTrip))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/trips/schedule", operations(app.createTripSchedule))
 	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/trips/{tripID}", tripOperators(app.changeTripStatus))
-	mux.HandleFunc("PUT /api/v1/tenants/{slug}/trips/{tripID}", operations(app.requireActiveSubscription(app.updateTrip)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/trips/{tripID}/route", operations(app.requireActiveSubscription(app.createRouteFromTrip)))
+	mux.HandleFunc("PUT /api/v1/tenants/{slug}/trips/{tripID}", operations(app.updateTrip))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/trips/{tripID}/route", operations(app.createRouteFromTrip))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/trip-resources", operations(app.listTripResources))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/routes", operations(app.listRoutes))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/routes", operations(app.requireActiveSubscription(app.createRoute)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/routes/{routeID}", operations(app.requireActiveSubscription(app.updateRoute)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/routes", operations(app.createRoute))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/routes/{routeID}", operations(app.updateRoute))
+	for _, record := range []string{"routes/{routeID}", "trips/{tripID}"} {
+		mux.HandleFunc("GET /api/v1/tenants/{slug}/"+record+"/itinerary", operations(app.tripItinerary))
+		mux.HandleFunc("PATCH /api/v1/tenants/{slug}/"+record+"/itinerary", operations(app.tripItinerary))
+	}
+	mux.HandleFunc("GET /api/v1/tenants/{slug}/routes/{routeID}/itinerary/apply", operations(app.applyRouteItinerary))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/routes/{routeID}/itinerary/apply", operations(app.applyRouteItinerary))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/routes/{routeID}/navigation", operations(app.routeNavigation))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/navigation-places", operations(app.navigationPlaces))
 	mux.HandleFunc("POST /api/v1/tenants/{slug}/navigation-preview", operations(app.previewRouteNavigation))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/routes/{routeID}/navigation", operations(app.requireActiveSubscription(app.routeNavigation)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/routes/{routeID}/navigation", operations(app.routeNavigation))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/trips/{tripID}/navigation", operations(app.routeNavigation))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/trips/{tripID}/navigation", operations(app.requireActiveSubscription(app.routeNavigation)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/trips/{tripID}/navigation", operations(app.routeNavigation))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/route-statuses", operations(app.listRouteStatuses))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/route-statuses", managers(app.requireActiveSubscription(app.createRouteStatus)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/route-statuses/{statusKey}", managers(app.requireActiveSubscription(app.updateRouteStatus)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/route-statuses", managers(app.createRouteStatus))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/route-statuses/{statusKey}", managers(app.updateRouteStatus))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/workflow-statuses", operations(app.listWorkflowStatuses))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/workflow-statuses", managers(app.requireActiveSubscription(app.createWorkflowStatus)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/workflow-statuses/{statusKey}", managers(app.requireActiveSubscription(app.updateWorkflowStatus)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/workflow-statuses", managers(app.createWorkflowStatus))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/workflow-statuses/{statusKey}", managers(app.updateWorkflowStatus))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/availability-blocks", operations(app.listAvailabilityBlocks))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/availability-blocks", operations(app.requireActiveSubscription(app.createAvailabilityBlock)))
-	mux.HandleFunc("DELETE /api/v1/tenants/{slug}/availability-blocks/{blockID}", operations(app.requireActiveSubscription(app.deleteAvailabilityBlock)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/availability-blocks", operations(app.createAvailabilityBlock))
+	mux.HandleFunc("DELETE /api/v1/tenants/{slug}/availability-blocks/{blockID}", operations(app.deleteAvailabilityBlock))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/fleet", app.requireRoles("owner", "admin", "dispatcher", "driver")(app.listFleet))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/fleet", managers(app.requireActiveSubscription(app.createVehicle)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/fleet/{vehicleID}", managers(app.requireActiveSubscription(app.updateVehicle)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/fleet", managers(app.createVehicle))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/fleet/{vehicleID}", managers(app.updateVehicle))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/customers", operations(app.listCustomers))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/customers/{customerID}", operations(app.getCustomer))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/customers/export", operations(app.exportCustomers))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/customers", operations(app.requireActiveSubscription(app.createCustomer)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/customers/{customerID}", operations(app.requireActiveSubscription(app.updateCustomer)))
-	mux.HandleFunc("GET /api/v1/tenants/{slug}/customers/import", operations(app.requireActiveSubscription(app.customerImportTemplate)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/customers/import", operations(app.requireActiveSubscription(app.importCustomers)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/customers", operations(app.createCustomer))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/customers/{customerID}", operations(app.updateCustomer))
+	mux.HandleFunc("GET /api/v1/tenants/{slug}/customers/import", operations(app.customerImportTemplate))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/customers/import", operations(app.importCustomers))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/custom-fields", operations(app.listCustomFields))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/custom-fields", managers(app.requireActiveSubscription(app.createCustomField)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/custom-fields/{fieldID}", managers(app.requireActiveSubscription(app.updateCustomField)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/custom-fields", managers(app.createCustomField))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/custom-fields/{fieldID}", managers(app.updateCustomField))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/bookings", operations(app.listBookings))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/bookings", operations(app.requireActiveSubscription(app.createBooking)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/bookings/{bookingID}", operations(app.requireActiveSubscription(app.updateBooking)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/bookings", operations(app.createBooking))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/bookings/{bookingID}", operations(app.updateBooking))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/bookings/{bookingID}/passengers", operations(app.bookingPassengers))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/bookings/{bookingID}/passengers", operations(app.requireActiveSubscription(app.bookingPassengers)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/bookings/{bookingID}/passengers", operations(app.requireActiveSubscription(app.bookingPassengers)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/bookings/{bookingID}/payment-confirmation", managers(app.requireActiveSubscription(app.confirmBookingPayment)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/bookings/{bookingID}/passengers", operations(app.bookingPassengers))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/bookings/{bookingID}/passengers", operations(app.bookingPassengers))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/bookings/{bookingID}/payment-confirmation", managers(app.confirmBookingPayment))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/individual-transfer-requests", operations(app.listIndividualTransferRequests))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/individual-transfer-requests/{requestID}", operations(app.requireActiveSubscription(app.updateIndividualTransferRequest)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/individual-transfer-requests/{requestID}", operations(app.updateIndividualTransferRequest))
 	mux.HandleFunc("POST /api/v1/tenants/{slug}/gps-points", tripOperators(app.recordGPSPoint))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/driver/cash-summary", drivers(app.driverCashSummary))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/driver/passengers", staff(app.driverPassengers))
@@ -280,9 +302,9 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/accounting", finance(app.accountingSnapshot))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/report", finance(app.accountingReport))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/ledger", finance(app.accountingLedger))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/operations", finance(app.requireActiveSubscription(app.accountingOperation)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/operations", finance(app.accountingOperation))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/booking-cash", app.requireRoles("owner")(app.driverPassengers))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/booking-cash", app.requireRoles("owner")(app.requireActiveSubscription(app.driverCheckin)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/booking-cash", app.requireRoles("owner")(app.driverCheckin))
 	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/finance/review", finance(app.reviewFinanceEntry))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/settings", finance(app.accountingSettings))
 	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/finance/settings", finance(app.accountingSettings))
@@ -290,21 +312,24 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/tenants/{slug}/driver/handovers", drivers(app.accountingOperation))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/exchange-rates/monobank", owners(app.monobankExchangeRates))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/finance/exchange-rates", owners(app.getExchangeRates))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/finance/exchange-rates", owners(app.requireActiveSubscription(app.updateExchangeRates)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/driver-cash", finance(app.requireActiveSubscription(app.recordDriverCash)))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/expenses", finance(app.requireActiveSubscription(app.recordOperationalExpense)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/finance/exchange-rates", owners(app.updateExchangeRates))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/driver-cash", finance(app.recordDriverCash))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/finance/expenses", finance(app.recordOperationalExpense))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/branding", staff(app.getBranding))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/branding", managers(app.requireActiveSubscription(app.updateBranding)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/branding", managers(app.updateBranding))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/payment-config", owners(app.getPaymentConfig))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/payment-config", owners(app.requireActiveSubscription(app.updatePaymentConfig)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/payment-config", owners(app.updatePaymentConfig))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/integration-secrets", owners(app.getIntegrationSecrets))
 	mux.HandleFunc("POST /api/v1/tenants/{slug}/integration-secrets/test", owners(app.testIntegration))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/integration-secrets", owners(app.requireActiveSubscription(app.updateIntegrationSecrets)))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/integration-secrets", owners(app.updateIntegrationSecrets))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/activity", managers(app.activityHistory))
+	mux.HandleFunc("GET /api/v1/tenants/{slug}/team/invitations", managers(app.workspaceInvitations))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/team/invitations", managers(app.workspaceInvitations))
+	mux.HandleFunc("DELETE /api/v1/tenants/{slug}/team/invitations/{id}", managers(app.workspaceInvitations))
 	mux.HandleFunc("GET /api/v1/tenants/{slug}/team", managers(app.listTeam))
-	mux.HandleFunc("POST /api/v1/tenants/{slug}/team", managers(app.requireActiveSubscription(app.createTeamMember)))
-	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/team/{membershipID}", managers(app.requireActiveSubscription(app.updateTeamMember)))
-	mux.HandleFunc("DELETE /api/v1/tenants/{slug}/team/{membershipID}", managers(app.requireActiveSubscription(app.deleteTeamMember)))
+	mux.HandleFunc("POST /api/v1/tenants/{slug}/team", managers(app.createTeamMember))
+	mux.HandleFunc("PATCH /api/v1/tenants/{slug}/team/{membershipID}", managers(app.updateTeamMember))
+	mux.HandleFunc("DELETE /api/v1/tenants/{slug}/team/{membershipID}", managers(app.deleteTeamMember))
 	mux.HandleFunc("POST /api/v1/control/tenants", app.provisionTenant)
 	mux.HandleFunc("PUT /api/v1/tenants/{slug}/subscription", app.updateSubscription)
 	return app.securityHeaders(app.cors(app.requestAudit(app.recover(mux))))
@@ -319,16 +344,27 @@ func (app *application) requireActiveSubscription(next http.HandlerFunc) http.Ha
 		if !ok {
 			return
 		}
-		actor, _ := identityFromContext(r.Context())
-		if actor.Role != "developer" && !subscriptionAllowsOperations(tenant.SubscriptionStatus) {
+		if !subscriptionAllowsOperations(tenant.SubscriptionStatus) {
 			writeJSON(w, http.StatusPaymentRequired, map[string]string{
-				"error":              "subscription is inactive; update payment to continue",
+				"error":              "Срок доступа истёк или подписка приостановлена. Рабочее пространство доступно только для просмотра.",
 				"code":               "subscription_inactive",
 				"subscriptionStatus": tenant.SubscriptionStatus,
 			})
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), tenantContextKey{}, tenant)))
+	}
+}
+
+func isWorkspaceMutation(r *http.Request) bool {
+	if r.Pattern == "POST /api/v1/tenants/{slug}/navigation-preview" {
+		return false
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -345,18 +381,21 @@ const (
 )
 
 type identity struct {
-	UserID       string
-	MembershipID string
-	TenantID     string
-	TenantSlug   string
-	Role         string
-	DisplayName  string
-	Email        string
+	UserID         string
+	MembershipID   string
+	TenantID       string
+	TenantSlug     string
+	Role           string
+	DisplayName    string
+	Email          string
+	PlatformAdmin  bool
+	PlatformAccess bool
 }
 
 type loginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
+	AutoSelect bool   `json:"autoSelect,omitempty"`
 }
 
 type companyChoice struct {
@@ -649,6 +688,12 @@ func companySelectionKey(tokenHash []byte) string {
 }
 
 func (app *application) createSession(ctx context.Context, result identity) (loginResponse, error) {
+	return createSessionWith(ctx, app.db, result)
+}
+
+func createSessionWith(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, result identity) (loginResponse, error) {
 	if capture, ok := ctx.Value(auditContextKey{}).(*auditCapture); ok {
 		capture.actor = &result
 	}
@@ -657,10 +702,10 @@ func (app *application) createSession(ctx context.Context, result identity) (log
 		return loginResponse{}, fmt.Errorf("create session token: %w", err)
 	}
 	expiresAt := time.Now().UTC().Add(sessionLifetime)
-	if _, err := app.db.Exec(ctx, `
-		INSERT INTO user_sessions (user_id, membership_id, token_hash, expires_at)
-		VALUES ($1, $2, $3, $4)
-	`, result.UserID, result.MembershipID, tokenHash, expiresAt); err != nil {
+	if _, err := db.Exec(ctx, `
+		INSERT INTO user_sessions (user_id, membership_id, token_hash, expires_at, platform_access)
+		VALUES ($1, $2, $3, $4, $5)
+	`, result.UserID, result.MembershipID, tokenHash, expiresAt, result.PlatformAccess); err != nil {
 		return loginResponse{}, fmt.Errorf("store session: %w", err)
 	}
 	return loginResponse{
@@ -704,13 +749,15 @@ func (app *application) authenticate(r *http.Request) (identity, string, error) 
 	hash := sha256.Sum256([]byte(token))
 	var result identity
 	err := app.db.QueryRow(r.Context(), `
-		SELECT u.id::text, m.id::text, t.id::text, t.slug, m.role::text, u.display_name, u.email
+		SELECT u.id::text, m.id::text, t.id::text, t.slug, CASE WHEN s.platform_access THEN 'developer' ELSE m.role::text END,
+		       u.display_name, u.email, u.is_platform_admin AND NOT u.is_system, s.platform_access
 		FROM user_sessions s
 		JOIN users u ON u.id = s.user_id
-		JOIN memberships m ON m.id = s.membership_id AND m.user_id = u.id AND m.is_active
+		JOIN memberships m ON m.id = s.membership_id AND m.user_id = u.id
 		JOIN tenants t ON t.id = m.tenant_id
 		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
-	`, hash[:]).Scan(&result.UserID, &result.MembershipID, &result.TenantID, &result.TenantSlug, &result.Role, &result.DisplayName, &result.Email)
+		  AND ((NOT s.platform_access AND m.is_active) OR (s.platform_access AND u.is_platform_admin AND NOT u.is_system))
+	`, hash[:]).Scan(&result.UserID, &result.MembershipID, &result.TenantID, &result.TenantSlug, &result.Role, &result.DisplayName, &result.Email, &result.PlatformAdmin, &result.PlatformAccess)
 	if err != nil {
 		return identity{}, "", err
 	}
@@ -727,6 +774,12 @@ func (app *application) requireRoles(roles ...string) func(http.HandlerFunc) htt
 	}
 	allowed["developer"] = struct{}{}
 	return func(next http.HandlerFunc) http.HandlerFunc {
+		audited := func(w http.ResponseWriter, r *http.Request) {
+			actor, _ := identityFromContext(r.Context())
+			app.beginAudit(r, actor)
+			next(w, r)
+		}
+		mutation := app.requireActiveSubscription(audited)
 		return func(w http.ResponseWriter, r *http.Request) {
 			identity, _, err := app.authenticate(r)
 			if err != nil {
@@ -742,8 +795,12 @@ func (app *application) requireRoles(roles ...string) func(http.HandlerFunc) htt
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "role access is denied"})
 				return
 			}
-			app.beginAudit(r, identity)
-			next(w, r.WithContext(context.WithValue(r.Context(), identityContextKey{}, identity)))
+			r = r.WithContext(context.WithValue(r.Context(), identityContextKey{}, identity))
+			if slug != "" && isWorkspaceMutation(r) {
+				mutation(w, r)
+				return
+			}
+			audited(w, r)
 		}
 	}
 }
@@ -842,8 +899,25 @@ func (app *application) login(w http.ResponseWriter, r *http.Request) {
 	if err := app.redis.Del(r.Context(), throttleKey).Err(); err != nil {
 		app.log.Warn("clear failed login rate limit", "error", err)
 	}
-	if len(identities) == 1 {
-		response, err := app.createSession(r.Context(), identities[0])
+	if len(identities) == 1 || input.AutoSelect {
+		chosen := identities[0]
+		if len(identities) > 1 {
+			var last string
+			err = app.db.QueryRow(r.Context(), `SELECT s.membership_id::text FROM user_sessions s
+				JOIN memberships m ON m.id=s.membership_id AND m.user_id=s.user_id AND m.is_active
+				WHERE s.user_id=$1 ORDER BY s.created_at DESC,s.id DESC LIMIT 1`, userID).Scan(&last)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				app.publicFailure(w, err)
+				return
+			}
+			for _, membership := range identities {
+				if membership.MembershipID == last {
+					chosen = membership
+					break
+				}
+			}
+		}
+		response, err := app.createSession(r.Context(), chosen)
 		if err != nil {
 			app.log.Error("create session", "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create session"})
@@ -932,7 +1006,11 @@ func (app *application) me(w http.ResponseWriter, r *http.Request) {
 		writeAuthenticationError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"tenantSlug": identity.TenantSlug, "membershipId": identity.MembershipID, "role": identity.Role, "displayName": identity.DisplayName, "email": identity.Email})
+	company, ok := app.loadTenant(w, r, identity.TenantSlug)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workspaceReadOnly": !subscriptionAllowsOperations(company.SubscriptionStatus), "subscriptionThrough": company.SubscriptionThrough, "tenantSlug": identity.TenantSlug, "membershipId": identity.MembershipID, "role": identity.Role, "displayName": identity.DisplayName, "email": identity.Email, "platformAdmin": identity.PlatformAdmin})
 }
 
 func (app *application) logout(w http.ResponseWriter, r *http.Request) {
@@ -1074,20 +1152,21 @@ func (app *application) updateUserPreferences(w http.ResponseWriter, r *http.Req
 }
 
 type teamMemberResponse struct {
-	MembershipID string         `json:"membershipId"`
-	UserID       string         `json:"userId"`
-	DisplayName  string         `json:"displayName"`
-	Email        string         `json:"email"`
-	Role         string         `json:"role"`
-	IsActive     bool           `json:"isActive"`
-	IsSystem     bool           `json:"isSystem"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	LastSeenAt   *time.Time     `json:"lastSeenAt,omitempty"`
-	DriverID     *string        `json:"driverId,omitempty"`
-	DriverStatus *string        `json:"driverStatus,omitempty"`
-	ActionCount  int64          `json:"actionCount"`
-	LastActionAt *time.Time     `json:"lastActionAt,omitempty"`
-	CashBalances []moneyBalance `json:"cashBalances"`
+	MembershipID           string         `json:"membershipId"`
+	UserID                 string         `json:"userId"`
+	DisplayName            string         `json:"displayName"`
+	Email                  string         `json:"email"`
+	Role                   string         `json:"role"`
+	IsActive               bool           `json:"isActive"`
+	IsSystem               bool           `json:"isSystem"`
+	PasswordResetProtected bool           `json:"passwordResetProtected,omitempty"`
+	CreatedAt              time.Time      `json:"createdAt"`
+	LastSeenAt             *time.Time     `json:"lastSeenAt,omitempty"`
+	DriverID               *string        `json:"driverId,omitempty"`
+	DriverStatus           *string        `json:"driverStatus,omitempty"`
+	ActionCount            int64          `json:"actionCount"`
+	LastActionAt           *time.Time     `json:"lastActionAt,omitempty"`
+	CashBalances           []moneyBalance `json:"cashBalances"`
 }
 
 type createTeamMemberRequest struct {
@@ -1169,7 +1248,8 @@ func (app *application) listTeam(w http.ResponseWriter, r *http.Request) {
 			, (SELECT d.id::text FROM drivers d WHERE d.membership_id = m.id),
 			(SELECT d.status FROM drivers d WHERE d.membership_id = m.id),
 			(SELECT count(*) FROM activity_events event WHERE event.actor_membership_id = m.id),
-			(SELECT max(event.created_at) FROM activity_events event WHERE event.actor_membership_id = m.id)
+			(SELECT max(event.created_at) FROM activity_events event WHERE event.actor_membership_id = m.id),
+			(u.is_platform_admin OR EXISTS(SELECT 1 FROM memberships other WHERE other.user_id=u.id AND other.tenant_id<>m.tenant_id))
 		FROM memberships m
 		JOIN users u ON u.id = m.user_id
 		WHERE m.tenant_id = $1
@@ -1184,7 +1264,7 @@ func (app *application) listTeam(w http.ResponseWriter, r *http.Request) {
 	items := make([]teamMemberResponse, 0)
 	for rows.Next() {
 		var item teamMemberResponse
-		if err := rows.Scan(&item.MembershipID, &item.UserID, &item.DisplayName, &item.Email, &item.Role, &item.IsActive, &item.IsSystem, &item.CreatedAt, &item.LastSeenAt, &item.DriverID, &item.DriverStatus, &item.ActionCount, &item.LastActionAt); err != nil {
+		if err := rows.Scan(&item.MembershipID, &item.UserID, &item.DisplayName, &item.Email, &item.Role, &item.IsActive, &item.IsSystem, &item.CreatedAt, &item.LastSeenAt, &item.DriverID, &item.DriverStatus, &item.ActionCount, &item.LastActionAt, &item.PasswordResetProtected); err != nil {
 			app.log.Error("scan team", "error", err, "tenant", slug)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load team"})
 			return
@@ -1433,6 +1513,22 @@ func (app *application) updateTeamMember(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Недостаточно прав для сброса пароля."})
 		return
 	}
+	if input.Password != nil {
+		// A company administrator may only manage credentials confined to that company.
+		// The user row is already locked by the membership query.
+		var protected bool
+		err = tx.QueryRow(r.Context(), `SELECT is_platform_admin OR EXISTS(
+			SELECT 1 FROM memberships other WHERE other.user_id=users.id AND other.tenant_id<>$2
+		) FROM users WHERE id=$1`, current.UserID, tenant.ID).Scan(&protected)
+		if err != nil {
+			app.publicFailure(w, err)
+			return
+		}
+		if protected {
+			writeJSON(w, 403, map[string]string{"error": "Пароль общего или платформенного аккаунта меняется в личном профиле."})
+			return
+		}
+	}
 	if nextRole == "driver" && current.DriverID == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "create a new driver account with a phone number instead of changing this role"})
 		return
@@ -1597,11 +1693,13 @@ func (app *application) deleteTeamMember(w http.ResponseWriter, r *http.Request)
 }
 
 type tenant struct {
-	ID                 string
-	Name               string
-	Timezone           string
-	BaseCurrency       string
-	SubscriptionStatus string
+	SubscriptionThrough          *string
+	ConfiguredSubscriptionStatus string
+	ID                           string
+	Name                         string
+	Timezone                     string
+	BaseCurrency                 string
+	SubscriptionStatus           string
 }
 
 type tripResponse struct {
@@ -1716,14 +1814,11 @@ func (app *application) dashboardSummary(w http.ResponseWriter, r *http.Request)
 
 	trips, err := app.db.Query(r.Context(), `
 		SELECT t.id::text, t.origin_name, t.destination_name, t.starts_at, t.status::text,
-			COALESCE(v.name, ''), COALESCE(d.full_name, ''), t.capacity,
-			COALESCE(SUM(b.seats) FILTER (WHERE workflow_status_phase(b.tenant_id,'bookings',b.status) IN ('pending','confirmed','completed') OR (workflow_status_phase(b.tenant_id,'bookings',b.status)='awaiting_payment' AND b.payment_hold_expires_at > now())), 0)::bigint
+			COALESCE(v.name, ''), COALESCE(d.full_name, ''), t.capacity,trip_occupied_seats(t,0,NULL,true)
 		FROM trips t
 		LEFT JOIN vehicles v ON v.id = t.vehicle_id
 		LEFT JOIN drivers d ON d.id = t.driver_id
-		LEFT JOIN bookings b ON b.trip_id = t.id AND b.tenant_id = t.tenant_id
 		WHERE t.tenant_id = $1 AND t.starts_at >= $2 AND t.starts_at < $3 AND t.status <> 'cancelled'
-		GROUP BY t.id, v.name, d.full_name
 		ORDER BY t.starts_at
 		LIMIT 6
 	`, tenant.ID, dayStart, dayEnd)
@@ -1755,13 +1850,10 @@ func (app *application) dashboardSummary(w http.ResponseWriter, r *http.Request)
 			CASE WHEN v.capacity > 0 THEN LEAST(100, (COALESCE(t.booked_seats, 0) * 100 / v.capacity)) ELSE 0 END::bigint
 		FROM vehicles v
 		LEFT JOIN LATERAL (
-			SELECT trip.origin_name, trip.destination_name, trip.status,
-				COALESCE(SUM(b.seats) FILTER (WHERE workflow_status_phase(b.tenant_id,'bookings',b.status) IN ('pending','confirmed','completed') OR (workflow_status_phase(b.tenant_id,'bookings',b.status)='awaiting_payment' AND b.payment_hold_expires_at > now())), 0)::bigint AS booked_seats
+			SELECT trip.origin_name, trip.destination_name, trip.status,trip_occupied_seats(trip,0,NULL,true) AS booked_seats
 			FROM trips trip
-			LEFT JOIN bookings b ON b.trip_id = trip.id AND b.tenant_id = trip.tenant_id
 			WHERE trip.vehicle_id = v.id AND trip.tenant_id = v.tenant_id
 				AND trip.starts_at >= $2 AND trip.starts_at < $3 AND trip.status <> 'cancelled'
-			GROUP BY trip.id
 			ORDER BY trip.starts_at
 			LIMIT 1
 		) t ON true
@@ -1841,7 +1933,7 @@ func (app *application) listTrips(w http.ResponseWriter, r *http.Request) {
 			t.id::text, t.kind::text, t.status::text, t.origin_name, t.destination_name,
 			t.starts_at, t.ends_at, t.capacity, t.price_minor, t.pricing_mode, t.currency, t.custom_data, t.route_id::text, t.vehicle_id::text, t.driver_id::text, COALESCE(t.notes, ''),
 			COALESCE(v.name, ''), COALESCE(d.full_name, ''), EXISTS(SELECT 1 FROM memberships m WHERE m.id=d.membership_id AND m.tenant_id=t.tenant_id AND m.is_active AND m.role::text IN ('driver','developer')),
-			GREATEST(0,t.capacity-(SELECT COALESCE(SUM(b.seats),0) FROM bookings b WHERE b.tenant_id=t.tenant_id AND b.trip_id=t.id AND (workflow_status_phase(b.tenant_id,'bookings',b.status) IN ('pending','confirmed','completed') OR (workflow_status_phase(b.tenant_id,'bookings',b.status)='awaiting_payment' AND b.payment_hold_expires_at>now()))))
+			GREATEST(0,t.capacity-trip_occupied_seats(t,0,NULL,true))
 		FROM trips t
 		JOIN tenants tenant ON tenant.id = t.tenant_id
 		LEFT JOIN vehicles v ON v.id = t.vehicle_id
@@ -3175,6 +3267,9 @@ func (app *application) createTripSchedule(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create trip schedule"})
 			return
 		}
+		if !app.validateTripItinerarySchedule(w, r, tx, tenant.ID, createdID) {
+			return
+		}
 		if err := persistTripNavigation(r.Context(), tx, tenant.ID, createdID, road); err != nil {
 			app.publicFailure(w, err)
 			return
@@ -3376,6 +3471,9 @@ func (app *application) createTrip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !app.validateTripItinerarySchedule(w, r, tx, tenant.ID, trip.ID) {
+		return
+	}
 	if err = persistTripNavigation(r.Context(), tx, tenant.ID, trip.ID, road); err != nil {
 		app.publicFailure(w, err)
 		return
@@ -3553,7 +3651,7 @@ func (app *application) updateTrip(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var occupied int
-	if err = tx.QueryRow(r.Context(), "SELECT COALESCE(sum(seats),0) FROM bookings WHERE trip_id=$1 AND tenant_id=$2 AND (workflow_status_phase(tenant_id,'bookings',status) IN ('pending','confirmed','completed') OR (workflow_status_phase(tenant_id,'bookings',status)='awaiting_payment' AND payment_hold_expires_at>now()))", tripID, tenant.ID).Scan(&occupied); err != nil {
+	if err = tx.QueryRow(r.Context(), "SELECT trip_occupied_seats(t,0,NULL,true) FROM trips t WHERE id=$1 AND tenant_id=$2", tripID, tenant.ID).Scan(&occupied); err != nil {
 		app.publicFailure(w, err)
 		return
 	}
@@ -3599,6 +3697,9 @@ func (app *application) updateTrip(w http.ResponseWriter, r *http.Request) {
 	trip.CustomData, err = decodeCustomData(responseCustomData)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update trip"})
+		return
+	}
+	if !app.validateTripItinerarySchedule(w, r, tx, tenant.ID, trip.ID) {
 		return
 	}
 	if err = persistTripNavigation(r.Context(), tx, tenant.ID, trip.ID, road); err != nil {
@@ -3809,7 +3910,7 @@ func (app *application) changeTripStatus(w http.ResponseWriter, r *http.Request)
 		}
 		{
 			var waiting bool
-			err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM bookings b LEFT JOIN driver_booking_checkins c ON c.booking_id=b.id AND c.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND b.trip_id=$2 AND workflow_status_phase(b.tenant_id,'bookings',b.status)='confirmed' AND EXISTS(SELECT 1 FROM generate_series(0,b.seats-1) i WHERE COALESCE(c.boarding->>i::text,'waiting') NOT IN ('boarded','absent')))`, tenant.ID, tripID).Scan(&waiting)
+			err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM bookings b LEFT JOIN driver_booking_checkins c ON c.booking_id=b.id AND c.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND b.trip_id=$2 AND COALESCE(b.segment_from,0)=0 AND workflow_status_phase(b.tenant_id,'bookings',b.status)='confirmed' AND EXISTS(SELECT 1 FROM generate_series(0,b.seats-1) i WHERE COALESCE(c.boarding->>i::text,'waiting') NOT IN ('boarded','absent')))`, tenant.ID, tripID).Scan(&waiting)
 			if err != nil {
 				app.publicFailure(w, err)
 				return
@@ -3978,7 +4079,9 @@ func (app *application) loadTenant(w http.ResponseWriter, r *http.Request, slug 
 		return cached, true
 	}
 	var result tenant
-	if err := app.db.QueryRow(r.Context(), `SELECT id::text, name, timezone, base_currency, subscription_status FROM tenants WHERE slug = $1`, slug).Scan(&result.ID, &result.Name, &result.Timezone, &result.BaseCurrency, &result.SubscriptionStatus); err != nil {
+	if err := app.db.QueryRow(r.Context(), `SELECT id::text, name, timezone, base_currency,
+		effective_workspace_status(subscription_status,subscription_through,(now() AT TIME ZONE timezone)::date),
+		subscription_status,subscription_through::text FROM tenants WHERE slug = $1`, slug).Scan(&result.ID, &result.Name, &result.Timezone, &result.BaseCurrency, &result.SubscriptionStatus, &result.ConfiguredSubscriptionStatus, &result.SubscriptionThrough); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return tenant{}, false
@@ -3997,17 +4100,18 @@ type updateSubscriptionRequest struct {
 }
 
 type provisionTenantRequest struct {
-	Slug               string  `json:"slug"`
-	Name               string  `json:"name"`
-	Timezone           string  `json:"timezone"`
-	BaseCurrency       string  `json:"baseCurrency"`
-	SubscriptionStatus string  `json:"subscriptionStatus"`
-	OwnerEmail         string  `json:"ownerEmail"`
-	OwnerDisplayName   string  `json:"ownerDisplayName"`
-	OwnerPassword      string  `json:"ownerPassword"`
-	PrimaryColor       string  `json:"primaryColor"`
-	DefaultTheme       string  `json:"defaultTheme"`
-	LogoURL            *string `json:"logoUrl"`
+	SubscriptionThrough string  `json:"subscriptionThrough"`
+	Slug                string  `json:"slug"`
+	Name                string  `json:"name"`
+	Timezone            string  `json:"timezone"`
+	BaseCurrency        string  `json:"baseCurrency"`
+	SubscriptionStatus  string  `json:"subscriptionStatus"`
+	OwnerEmail          string  `json:"ownerEmail"`
+	OwnerDisplayName    string  `json:"ownerDisplayName"`
+	OwnerPassword       string  `json:"ownerPassword"`
+	PrimaryColor        string  `json:"primaryColor"`
+	DefaultTheme        string  `json:"defaultTheme"`
+	LogoURL             *string `json:"logoUrl"`
 }
 
 type provisionTenantResponse struct {
@@ -4070,7 +4174,8 @@ func normalizeProvisionTenantRequest(input *provisionTenantRequest) error {
 }
 
 func (app *application) provisionTenant(w http.ResponseWriter, r *http.Request) {
-	if !app.authorizedSaaSControl(r) {
+	actor, _ := identityFromContext(r.Context())
+	if !actor.PlatformAdmin && !app.authorizedSaaSControl(r) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant control is unavailable"})
 		return
 	}
@@ -4079,6 +4184,10 @@ func (app *application) provisionTenant(w http.ResponseWriter, r *http.Request) 
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant provision payload"})
+		return
+	}
+	if input.SubscriptionThrough != "" && !validSubscriptionDate(input.SubscriptionThrough) {
+		writeJSON(w, 400, map[string]string{"error": "Укажите корректную дату окончания доступа."})
 		return
 	}
 	if err := normalizeProvisionTenantRequest(&input); err != nil {
@@ -4096,12 +4205,17 @@ func (app *application) provisionTenant(w http.ResponseWriter, r *http.Request) 
 
 	var tenantID string
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO tenants (slug, name, timezone, base_currency, subscription_status)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO tenants (slug, name, timezone, base_currency, subscription_status,platform_created_by,subscription_through)
+		VALUES ($1, $2, $3, $4, $5,NULLIF($6,'')::uuid,
+			COALESCE(NULLIF($7,'')::date, CASE WHEN $8::boolean THEN (now() AT TIME ZONE $3)::date - 1 END))
 		ON CONFLICT (slug) DO NOTHING
 		RETURNING id::text
-	`, input.Slug, input.Name, input.Timezone, input.BaseCurrency, input.SubscriptionStatus).Scan(&tenantID)
+	`, input.Slug, input.Name, input.Timezone, input.BaseCurrency, input.SubscriptionStatus, actor.UserID, input.SubscriptionThrough, actor.PlatformAdmin).Scan(&tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if actor.PlatformAdmin {
+			writeJSON(w, 409, map[string]string{"error": "Компания с таким адресом уже существует."})
+			return
+		}
 		var existingName, existingSubscriptionStatus string
 		if err := tx.QueryRow(r.Context(), `SELECT name, subscription_status FROM tenants WHERE slug = $1`, input.Slug).Scan(&existingName, &existingSubscriptionStatus); err != nil {
 			app.log.Error("load replayed tenant", "error", err, "tenant", input.Slug)
@@ -4147,8 +4261,8 @@ func (app *application) provisionTenant(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not provision tenant"})
 		return
 	} else {
-		if len([]rune(input.OwnerPassword)) < 12 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "new tenant owner password must be at least 12 characters"})
+		if len([]rune(input.OwnerPassword)) < 12 || len(input.OwnerPassword) > 72 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Укажите пароль владельца от 12 символов и до 72 байт."})
 			return
 		}
 		passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.OwnerPassword), bcrypt.DefaultCost)
@@ -4167,6 +4281,16 @@ func (app *application) provisionTenant(w http.ResponseWriter, r *http.Request) 
 		app.log.Error("create tenant owner membership", "error", err, "tenant", input.Slug)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not provision tenant"})
 		return
+	}
+	if _, err := tx.Exec(r.Context(), `UPDATE tenants SET billing_owner_id=$2 WHERE id=$1`, tenantID, userID); err != nil {
+		app.publicFailure(w, err)
+		return
+	}
+	if actor.PlatformAdmin && actor.UserID != userID {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'developer')`, tenantID, actor.UserID); err != nil {
+			app.publicFailure(w, err)
+			return
+		}
 	}
 	if _, err := ensureSystemActor(r.Context(), tx, tenantID); err != nil {
 		app.log.Error("create tenant system actor", "error", err, "tenant", input.Slug)
@@ -4245,7 +4369,7 @@ func (app *application) updateSubscription(w http.ResponseWriter, r *http.Reques
 	if _, err := tx.Exec(r.Context(), `
 		INSERT INTO subscription_events (tenant_id, external_event_id, previous_status, next_status, reason)
 		VALUES ($1, NULLIF($2, ''), $3, $4, NULLIF($5, ''))
-	`, tenant.ID, input.ExternalEventID, tenant.SubscriptionStatus, input.Status, input.Reason); err != nil {
+	`, tenant.ID, input.ExternalEventID, tenant.ConfiguredSubscriptionStatus, input.Status, input.Reason); err != nil {
 		app.log.Error("record subscription event", "error", err, "tenant", slug)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update subscription"})
 		return
@@ -4898,7 +5022,7 @@ func (app *application) getCustomer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := app.db.Query(r.Context(), `
-		SELECT b.id::text, b.status::text, t.origin_name, t.destination_name, t.starts_at, b.seats, b.price_minor, b.currency
+		SELECT b.id::text, b.status::text, COALESCE(b.segment_origin,t.origin_name), COALESCE(b.segment_destination,t.destination_name), booking_departure_time(t,b), b.seats, b.price_minor, b.currency
 		FROM bookings b
 		JOIN trips t ON t.id = b.trip_id AND t.tenant_id = b.tenant_id
 		WHERE b.tenant_id = $1 AND b.customer_id = $2
@@ -5187,6 +5311,9 @@ func (app *application) updateCustomer(w http.ResponseWriter, r *http.Request) {
 }
 
 type createBookingRequest struct {
+	QuotedPriceMinor   *int64         `json:"quotedPriceMinor,omitempty"`
+	Origin             string         `json:"origin"`
+	Destination        string         `json:"destination"`
 	TripID             string         `json:"tripId"`
 	CustomerID         string         `json:"customerId"`
 	Seats              int16          `json:"seats"`
@@ -5538,8 +5665,8 @@ func (app *application) listBookings(w http.ResponseWriter, r *http.Request) {
 	rows, err := app.db.Query(r.Context(), `
 		SELECT b.id::text, b.status::text, b.seats, b.price_minor, b.currency, b.source, b.created_at, b.custom_data,
 			COALESCE(c.full_name, ''), c.phone_e164,
-			t.id::text, t.status::text, t.origin_name, t.destination_name, t.starts_at, t.capacity,
-			GREATEST(t.capacity - COALESCE((SELECT sum(occupied.seats) FROM bookings occupied WHERE occupied.trip_id = t.id AND (workflow_status_phase(occupied.tenant_id,'bookings',occupied.status) IN ('pending','confirmed','completed') OR (workflow_status_phase(occupied.tenant_id,'bookings',occupied.status)='awaiting_payment' AND occupied.payment_hold_expires_at > now()))), 0), 0),
+			t.id::text, t.status::text, COALESCE(b.segment_origin,t.origin_name), COALESCE(b.segment_destination,t.destination_name), booking_departure_time(t,b), t.capacity,
+			GREATEST(t.capacity - trip_occupied_seats(t,COALESCE(b.segment_from,0),b.segment_to,true),0),
 			COALESCE(payment.id::text, ''), CASE WHEN ci.cash_minor>0 THEN CASE WHEN ci.cash_minor>=b.price_minor THEN 'paid' ELSE 'partial' END ELSE COALESCE(payment.status::text,'') END, COALESCE(payment.payment_method,CASE WHEN ci.cash_minor>0 OR b.status='cash_on_boarding' THEN 'cash_on_boarding' ELSE '' END), b.payment_hold_expires_at,
 			COALESCE(request.id::text, ''), count(*) OVER()
 		FROM bookings b
@@ -5553,10 +5680,10 @@ func (app *application) listBookings(w http.ResponseWriter, r *http.Request) {
 		) payment ON true
 		WHERE b.tenant_id = $1
 		  AND ($2 = '' OR b.status::text = $2)
-		  AND ($3 = '' OR b.id::text ILIKE '%' || $3 || '%' OR COALESCE(c.full_name, '') ILIKE '%' || $3 || '%' OR c.phone_e164 ILIKE '%' || $3 || '%' OR t.origin_name ILIKE '%' || $3 || '%' OR t.destination_name ILIKE '%' || $3 || '%'
+		  AND ($3 = '' OR b.id::text ILIKE '%' || $3 || '%' OR COALESCE(c.full_name, '') ILIKE '%' || $3 || '%' OR c.phone_e164 ILIKE '%' || $3 || '%' OR COALESCE(b.segment_origin,t.origin_name) ILIKE '%' || $3 || '%' OR COALESCE(b.segment_destination,t.destination_name) ILIKE '%' || $3 || '%'
 		    OR COALESCE(b.custom_data->>'passenger_name','') ILIKE '%' || $3 || '%' OR COALESCE(b.custom_data->>'passenger_phone','') ILIKE '%' || $3 || '%'
 		    OR EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(b.custom_data->'passengers')='array' THEN b.custom_data->'passengers' ELSE '[]'::jsonb END) person WHERE concat_ws(' ',person->>'firstName',person->>'lastName') ILIKE '%' || $3 || '%'))
-		  AND ($4 = '' OR (t.starts_at AT TIME ZONE $5)::date = $4::date)
+		  AND ($4 = '' OR (booking_departure_time(t,b) AT TIME ZONE $5)::date = $4::date)
 		  AND ($6 = '' OR b.source = $6)
 		  AND ($7 = '' OR t.status::text = $7)
 		  AND ($8 = ''
@@ -5711,12 +5838,25 @@ func (app *application) createBooking(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "customer already has an active booking for this trip"})
 		return
 	}
-	var occupied int
-	if err := tx.QueryRow(r.Context(), `SELECT COALESCE(sum(seats),0) FROM bookings WHERE trip_id=$1 AND (workflow_status_phase(tenant_id,'bookings',status) IN ('pending','confirmed') OR (workflow_status_phase(tenant_id,'bookings',status)='awaiting_payment' AND payment_hold_expires_at > now()))`, input.TripID).Scan(&occupied); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create booking"})
+	if input.RequestID != "" && (input.Origin != "" || input.Destination != "") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Для заявки на индивидуальный трансфер выберите весь маршрут."})
 		return
 	}
-	if occupied+int(input.Seats) > int(capacity) {
+	segment, err := bookingrules.FindSegment(r.Context(), tx, tenant.ID, input.TripID, input.Origin, input.Destination)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Участок больше не продаётся. Обновите список рейсов."})
+		return
+	}
+	if err != nil {
+		app.publicFailure(w, err)
+		return
+	}
+	priceMinor = segment.Price
+	if input.QuotedPriceMinor != nil && *input.QuotedPriceMinor != priceMinor {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Цена участка изменилась. Выберите рейс заново."})
+		return
+	}
+	if segment.Occupied+int(input.Seats) > int(capacity) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "not enough available seats"})
 		return
 	}
@@ -5727,7 +5867,7 @@ func (app *application) createBooking(w http.ResponseWriter, r *http.Request) {
 	}
 	var booking bookingResponse
 	var responseCustomData []byte
-	err = tx.QueryRow(r.Context(), `INSERT INTO bookings (tenant_id,trip_id,customer_id,status,seats,price_minor,currency,source,custom_data) VALUES ($1,$2,$3,'cash_on_boarding',$4,$5,$6,'dispatcher',$7) RETURNING id::text,trip_id::text,customer_id::text,seats,status::text,price_minor,currency,custom_data`, tenant.ID, input.TripID, input.CustomerID, input.Seats, bookingPrice, currency, encodedCustomData).Scan(&booking.ID, &booking.TripID, &booking.CustomerID, &booking.Seats, &booking.Status, &booking.PriceMinor, &booking.Currency, &responseCustomData)
+	err = tx.QueryRow(r.Context(), `INSERT INTO bookings (tenant_id,trip_id,customer_id,status,seats,price_minor,currency,source,custom_data,segment_from,segment_to,segment_origin,segment_destination,segment_pickup,segment_dropoff) VALUES ($1,$2,$3,'cash_on_boarding',$4,$5,$6,'dispatcher',$7,$8,$9,$10,$11,$12,$13) RETURNING id::text,trip_id::text,customer_id::text,seats,status::text,price_minor,currency,custom_data`, tenant.ID, input.TripID, input.CustomerID, input.Seats, bookingPrice, currency, encodedCustomData, segment.From, segment.To, segment.Origin, segment.Destination, segment.Pickup, segment.Dropoff).Scan(&booking.ID, &booking.TripID, &booking.CustomerID, &booking.Seats, &booking.Status, &booking.PriceMinor, &booking.Currency, &responseCustomData)
 	if err != nil {
 		var pgError *pgconn.PgError
 		if errors.As(err, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "bookings_one_active_per_customer_trip_idx" {
@@ -5759,7 +5899,7 @@ func (app *application) createBooking(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not create booking"})
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"item": booking, "availableSeats": int(capacity) - occupied - int(input.Seats)})
+	writeJSON(w, http.StatusCreated, map[string]any{"item": booking, "availableSeats": int(capacity) - segment.Occupied - int(input.Seats)})
 }
 
 func canCreateBookingForTripStatus(status string) bool {
@@ -5886,7 +6026,7 @@ func (app *application) updateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var occupied int
-	if err := tx.QueryRow(r.Context(), `SELECT COALESCE(sum(seats), 0) FROM bookings WHERE trip_id = $1 AND (workflow_status_phase(tenant_id,'bookings',status) IN ('pending','confirmed') OR (workflow_status_phase(tenant_id,'bookings',status)='awaiting_payment' AND payment_hold_expires_at > now()))`, tripID).Scan(&occupied); err != nil {
+	if err := tx.QueryRow(r.Context(), `SELECT trip_occupied_seats(t,COALESCE(b.segment_from,0),b.segment_to) FROM trips t JOIN bookings b ON b.trip_id=t.id AND b.tenant_id=t.tenant_id WHERE b.id=$1 AND t.tenant_id=$2`, bookingID, tenant.ID).Scan(&occupied); err != nil {
 		app.log.Error("count booking seats", "error", err, "tenant", slug)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update booking"})
 		return

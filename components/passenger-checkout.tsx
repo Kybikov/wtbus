@@ -151,6 +151,13 @@ export function PassengerCheckout({
   const [checkedAt, setCheckedAt] = useState(() => Date.now())
   const [paymentCheckError, setPaymentCheckError] = useState("")
   const [seatLayout, setSeatLayout] = useState<PublicSeatLayout | null>(null)
+  const [seatLayoutScope, setSeatLayoutScope] = useState("")
+  const loadedSeatScope = useRef("")
+  const seatScope = JSON.stringify([
+    trip.id,
+    trip.partial ? trip.origin : "",
+    trip.partial ? trip.destination : "",
+  ])
   const [selectedSeats, setSelectedSeats] = useState<string[]>([])
   const [seatLoadError, setSeatLoadError] = useState("")
   const [seatReload, setSeatReload] = useState(0)
@@ -160,19 +167,24 @@ export function PassengerCheckout({
     let active = true
     publicBookingFetch<PublicSeatLayout | { item: PublicSeatLayout }>(
       slug,
-      `seats?tripId=${encodeURIComponent(trip.id)}`
+      `seats?${new URLSearchParams({ tripId: trip.id, ...(trip.partial ? { origin: trip.origin, destination: trip.destination } : {}) })}`
     )
       .then((result) => {
         if (!active) return
         const layout = "item" in result ? result.item : result
+        const sameSegment = loadedSeatScope.current === seatScope
+        loadedSeatScope.current = seatScope
+        setSeatLayoutScope(seatScope)
         setSeatLayout(layout)
         setSeatLoadError("")
         setSelectedSeats((current) =>
-          current.filter((id) =>
-            layout.seats.some(
-              (seat) => seat.id === id && seat.status === "available"
-            )
-          )
+          sameSegment
+            ? current.filter((id) =>
+                layout.seats.some(
+                  (seat) => seat.id === id && seat.status === "available"
+                )
+              )
+            : []
         )
       })
       .catch(() => {
@@ -187,7 +199,16 @@ export function PassengerCheckout({
     return () => {
       active = false
     }
-  }, [slug, trip.id, initialConfirmation, seatReload])
+  }, [
+    slug,
+    trip.id,
+    trip.partial,
+    trip.origin,
+    trip.destination,
+    initialConfirmation,
+    seatReload,
+    seatScope,
+  ])
   const request = useRef<{ fingerprint: string; key: string } | null>(null)
   const inFlight = useRef(false)
   const submissionStarted = useRef(false)
@@ -195,15 +216,19 @@ export function PassengerCheckout({
   const oldest = `${Number(today.slice(0, 4)) - 125}${today.slice(4)}`
   const supplement =
     confirmation?.seatSurchargeMinor ??
-    (seatLayout?.enabled ? seatSurcharge(seatLayout.seats, selectedSeats) : 0)
+    (seatLayoutScope === seatScope && seatLayout?.enabled
+      ? seatSurcharge(seatLayout.seats, selectedSeats)
+      : 0)
   const total =
     confirmation?.priceMinor ??
-    (seatLayout?.enabled ? seatLayout.basePriceMinor : trip.priceMinor) *
+    (seatLayoutScope === seatScope && seatLayout?.enabled
+      ? seatLayout.basePriceMinor
+      : trip.priceMinor) *
       seats +
       supplement
   const seatLabels =
     confirmation?.seatLabels ??
-    selectedSeats.map(
+    (seatLayoutScope === seatScope ? selectedSeats : []).map(
       (id) => seatLayout?.seats.find((seat) => seat.id === id)?.label ?? ""
     )
   const paymentLabel = paymentLabels[paymentMethod] ?? "Не вибрано"
@@ -254,6 +279,7 @@ export function PassengerCheckout({
       seatLoading ||
       seatLoadError ||
       !seatLayout ||
+      seatLayoutScope !== seatScope ||
       seatLayout.tripId !== trip.id
     ) {
       setError(
@@ -301,6 +327,9 @@ export function PassengerCheckout({
         : trip.priceMinor,
       ...(seatLayout?.enabled
         ? { seatIds: selectedSeats, expectedTotalMinor: total }
+        : {}),
+      ...(trip.partial
+        ? { origin: trip.origin, destination: trip.destination }
         : {}),
       seats,
       passengers: passengers.map(({ firstName, lastName, birthDate }) => ({
@@ -448,6 +477,22 @@ export function PassengerCheckout({
       <p className="mt-2 text-xs text-muted-foreground">
         Часовий пояс: {catalog.timezone}
       </p>
+      {trip.pickup || trip.dropoff ? (
+        <dl className="mt-4 grid gap-2 text-sm">
+          {trip.pickup ? (
+            <div>
+              <dt className="text-muted-foreground">Посадка</dt>
+              <dd className="break-words">{trip.pickup}</dd>
+            </div>
+          ) : null}
+          {trip.dropoff ? (
+            <div>
+              <dt className="text-muted-foreground">Висадка</dt>
+              <dd className="break-words">{trip.dropoff}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
       <Separator className="my-5" />
       <dl className="space-y-4 text-sm">
         {seatLabels.length > 0 && (
@@ -525,7 +570,7 @@ export function PassengerCheckout({
           }}
           className="space-y-7"
         >
-          {seatLoading ? (
+          {seatLoading || (seatLayoutScope !== seatScope && !seatLoadError) ? (
             <p role="status" className="text-sm text-muted-foreground">
               Перевіряємо вільні місця…
             </p>

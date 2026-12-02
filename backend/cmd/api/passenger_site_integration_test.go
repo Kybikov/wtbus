@@ -276,7 +276,7 @@ func TestPublicSeatAdminLayoutAndPassengerAppend(t *testing.T) {
 func TestPassengerPortalMigrationRoundTrip(t *testing.T) {
 	db := deliveryTestDatabase(t)
 	ctx := context.Background()
-	for _, path := range []string{"../../migrations/000057_passenger_site.down.sql", "../../migrations/000057_passenger_site.up.sql"} {
+	for _, path := range []string{"../../migrations/000061_passenger_site.down.sql", "../../migrations/000061_passenger_site.up.sql"} {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -314,5 +314,92 @@ func TestPublicSeatCurrencyMismatchAndLegacy(t *testing.T) {
 	}
 	if bytes.Contains(raw, []byte(item["claimToken"].(string))) {
 		t.Fatal("claim capability leaked through staff custom data")
+	}
+}
+func TestPublicSeatSegmentsReuseAndAuthoritativeFare(t *testing.T) {
+	f := newSiteTest(t)
+	ctx := context.Background()
+	_, err := f.app.db.Exec(ctx, `UPDATE trips SET itinerary='{"stops":[{"city":"Warsaw","address":"Warsaw station","minutes":120}],"fares":[{"from":0,"to":1,"priceMinor":4000},{"from":1,"to":2,"priceMinor":6000}]}' WHERE id=$1`, f.trip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := func(key, phone, seat, origin, destination string, base, total int64, want int) map[string]any {
+		input := f.booking(key, phone, seat, total)
+		input["origin"] = origin
+		input["destination"] = destination
+		input["quotedPriceMinor"] = base
+		result := f.call("POST", "/bookings", input, "", want)
+		if want == 201 {
+			return result["item"].(map[string]any)
+		}
+		return result
+	}
+	mapFor := func(origin, destination string) map[string]any {
+		return f.call("GET", "/seats?tripId="+f.trip+"&origin="+origin+"&destination="+destination, nil, "", 200)
+	}
+	first := book("81000000-0000-4000-8000-000000000001", "+380509111111", "1", "Kyiv", "Warsaw", 4000, 6000, 201)
+	m := mapFor("Warsaw", "Berlin")
+	if m["basePriceMinor"] != float64(6000) || m["seats"].([]any)[0].(map[string]any)["status"] != "available" {
+		t.Fatal("later leg should be free at segment fare", m)
+	}
+	second := book("81000000-0000-4000-8000-000000000002", "+380509111112", "1", "Warsaw", "Berlin", 6000, 8000, 201)
+	if second["priceMinor"] != float64(8000) {
+		t.Fatal(second)
+	}
+	book("81000000-0000-4000-8000-000000000003", "+380509111113", "1", "Warsaw", "Berlin", 6000, 8000, 409)
+	// Different seats occupied on adjacent legs leave no continuous full-journey seat.
+	book("81000000-0000-4000-8000-000000000004", "+380509111114", "2", "Warsaw", "Berlin", 6000, 6000, 201)
+	book("81000000-0000-4000-8000-000000000005", "+380509111115", "3", "Kyiv", "Warsaw", 4000, 4000, 201)
+	if got := mapFor("Kyiv", "Berlin")["availableSeats"]; got != float64(0) {
+		t.Fatal("fragmented through seat sold", got)
+	}
+	var departure time.Time
+	if err = f.app.db.QueryRow(ctx, `SELECT starts_at FROM trips WHERE id=$1`, f.trip).Scan(&departure); err != nil {
+		t.Fatal(err)
+	}
+	search := f.call("GET", "/trips?origin=Kyiv&destination=Berlin&seats=1&date="+departure.UTC().Format("2006-01-02"), nil, "", 200)
+	if got := search["items"].([]any)[0].(map[string]any)["availableSeats"]; got != float64(0) {
+		t.Fatal("discovery ignored seat continuity", search)
+	}
+	registered := f.call("POST", "/portal/register", map[string]string{"email": "segments@example.test", "password": "Segment-Password-123", "name": "Segment passenger"}, "", 200)
+	token := registered["token"].(string)
+	f.call("POST", "/portal/claim", map[string]any{"bookingId": second["reference"], "claimToken": second["claimToken"]}, token, 200)
+	history := f.call("GET", "/portal/bookings", nil, token, 200)["items"].([]any)[0].(map[string]any)
+	actual, _ := time.Parse(time.RFC3339Nano, history["startsAt"].(string))
+	if history["origin"] != "Warsaw" || history["destination"] != "Berlin" || history["pickup"] != "Warsaw station" || !actual.Equal(departure.Add(2*time.Hour)) {
+		t.Fatal("history lost actual boarding segment", history)
+	}
+	if _, err = f.app.db.Exec(ctx, `UPDATE bookings SET status='cancelled' WHERE id=$1`, first["reference"]); err != nil {
+		t.Fatal(err)
+	}
+	if status := mapFor("Kyiv", "Warsaw")["seats"].([]any)[0].(map[string]any)["status"]; status != "available" {
+		t.Fatal("first leg not released", status)
+	}
+	if status := mapFor("Warsaw", "Berlin")["seats"].([]any)[0].(map[string]any)["status"]; status != "occupied" {
+		t.Fatal("other passenger seat released", status)
+	}
+	// A layout's stop ordinals cannot silently change underneath pinned seats.
+	if _, err = f.app.db.Exec(ctx, `UPDATE trips SET itinerary='{"stops":[],"fares":[]}' WHERE id=$1`, f.trip); err == nil {
+		t.Fatal("reserved stop order changed")
+	}
+}
+func TestPublicSeatLegacySegmentsSharePhysicalSeat(t *testing.T) {
+	f := newSiteTest(t)
+	ctx := context.Background()
+	if _, err := f.app.db.Exec(ctx, `UPDATE trips SET capacity=1,itinerary='{"stops":[{"city":"Warsaw","address":"Station","minutes":120}],"fares":[]}' WHERE id=$1`, f.trip); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.db.Exec(ctx, `UPDATE vehicle_seat_layouts SET seats=jsonb_build_array(seats->0) WHERE vehicle_id=$1`, f.vehicle); err != nil {
+		t.Fatal(err)
+	}
+	first := f.row(`INSERT INTO bookings(tenant_id,trip_id,customer_id,status,seats,price_minor,currency,segment_from,segment_to) VALUES($1,$2,$3,'confirmed',1,4000,'EUR',0,1) RETURNING id::text`, f.tenant, f.trip, f.customer)
+	customer := f.row(`INSERT INTO customers(tenant_id,full_name,phone_e164) VALUES($1,'Second leg','+380509111119') RETURNING id::text`, f.tenant)
+	second := f.row(`INSERT INTO bookings(tenant_id,trip_id,customer_id,status,seats,price_minor,currency,segment_from,segment_to) VALUES($1,$2,$3,'confirmed',1,6000,'EUR',1,2) RETURNING id::text`, f.tenant, f.trip, customer)
+	if f.row(`SELECT seat_id FROM booking_seat_assignments WHERE booking_id=$1`, first) != "1" || f.row(`SELECT seat_id FROM booking_seat_assignments WHERE booking_id=$1`, second) != "1" {
+		t.Fatal("legacy allocation failed to reuse disjoint seat")
+	}
+	// Moving a booking across its neighbour must never silently overlap a physical seat.
+	if _, err := f.app.db.Exec(ctx, `UPDATE bookings SET segment_from=0 WHERE id=$1`, second); err == nil {
+		t.Fatal("legacy overlapping interval accepted")
 	}
 }

@@ -33,7 +33,10 @@ async function forward(request: Request, context: Context, method: "GET" | "POST
     body = Buffer.concat(chunks).toString("utf8")
   }
   const query = new URLSearchParams()
-  if (action === "seats") query.set("tripId", new URL(request.url).searchParams.get("tripId") ?? "")
+  if (action === "seats") for (const key of ["tripId", "origin", "destination"]) {
+    const value = new URL(request.url).searchParams.get(key)
+    if (value !== null) query.set(key, value)
+  }
   if (action === "trips") for (const key of ["origin", "destination", "date", "seats"]) {
     const value = new URL(request.url).searchParams.get(key)
     if (value !== null) query.set(key, value)
@@ -43,7 +46,12 @@ async function forward(request: Request, context: Context, method: "GET" | "POST
       method, body, cache: "no-store", headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
       signal: AbortSignal.timeout(12_000),
     })
-    return Response.json(await response.json(), { status: response.status, headers: { "Cache-Control": "no-store", ...(response.status === 429 ? { "Retry-After": "900" } : {}) } })
+    const raw = await response.text()
+    let data: unknown
+    try { data = JSON.parse(raw) } catch {
+      data = { error: !response.ok && raw.trim() && !raw.trimStart().startsWith("<") ? raw.trim() : "Сервіс тимчасово недоступний. Спробуйте ще раз." }
+    }
+    return Response.json(data, { status: response.status, headers: { "Cache-Control": "no-store", ...(response.status === 429 ? { "Retry-After": "900" } : {}) } })
   } catch {
     return Response.json({ error: "Сервіс тимчасово недоступний. Спробуйте ще раз." }, { status: 503, headers: { "Cache-Control": "no-store" } })
   }

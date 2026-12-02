@@ -5,7 +5,7 @@ Distinctive fast cinematic 3D landing with Volkswagen Crafter / Mercedes Sprinte
 
 ## Implemented public interfaces
 Public base `/api/v1/public/{slug}`; Next proxy `/api/public/{slug}`.
-- GET `seats?tripId=UUID` returns `{enabled:boolean, tripId, vehicleName, currency, basePriceMinor, availableSeats, seats:[{id,label,row,column,kind:'standard'|'front'|'extra',surchargeMinor,status:'available'|'occupied'|'blocked'}]}`. No passenger information public. Enabled only for configured real layout; otherwise existing quantity booking.
+- GET `seats?tripId=UUID&origin=City&destination=City` returns `{enabled:boolean, tripId, vehicleName, currency, basePriceMinor, availableSeats, seats:[{id,label,row,column,kind:'standard'|'front'|'extra',surchargeMinor,status:'available'|'occupied'|'blocked'}]}`. No passenger information public. Enabled only for configured real layout; otherwise existing quantity booking.
 - POST bookings retains existing payload; optional `seatIds:string[]`, `expectedTotalMinor:number`. Selection count equals passengers. Server authoritative pricing/availability, transaction locks, 409 conflicts. New confirmation has optional `seatLabels:string[]`, `seatSurchargeMinor:number`, `claimToken:string` for claiming owned booking.
 - Staff GET/PUT `/api/v1/tenants/{slug}/seat-layouts?vehicleId=UUID` returns `{vehicleId,enabled,seats:[{id,label,row,column,kind,surchargeMinor,blocked:boolean}],currency}`. Root Next proxy `/api/seat-layouts`. Editor exported `SeatLayoutEditor({vehicleId})`, integrated by root in vehicle detail. Existing-record changes serialized autosave.
 - Customer endpoints `/portal/register`, `/portal/login`, `/portal/logout`, `/portal/me`, `/portal/bookings`, `/portal/claim`; root implements Next httpOnly cookie bridge. Registration/login email+password with bounded hashing and rate limits. Account does NOT acquire bookings by email/phone equality. Claim via booking ID + unguessable issued claimToken. Booking list returns only explicitly owned records, no co-passenger unrelated trips.
@@ -34,7 +34,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
 ## Verification
 
-TypeScript, 139 frontend tests and scoped ESLint passed. Production build passed on Next.js 16.4.6. Full `go test ./...` passed against disposable PostgreSQL; final seat/portal regression rerun passed in 5.153 seconds. `go vet ./...` passed. Integration suites exercise concurrency, legacy booking allocation, pricing, ownership, tenant boundaries and migration roundtrip. The existing app-shell lint warning about useMemo dependencies is unchanged.
+TypeScript, 140 frontend tests and scoped ESLint passed. Production build passed on Next.js 16.4.6. Full `go test ./...` passed against disposable PostgreSQL; final seat/portal regression rerun passed in 5.153 seconds. `go vet ./...` passed. Integration suites exercise concurrency, legacy booking allocation, pricing, ownership, tenant boundaries and migration roundtrip. The existing app-shell lint warning about useMemo dependencies is unchanged.
 
 Browser verification used a disposable PostgreSQL schema and local API, never production records:
 
@@ -44,10 +44,17 @@ Browser verification used a disposable PostgreSQL schema and local API, never pr
 4. Transfer request submitted in the browser and independently found through the staff request API.
 5. Vehicle seat-2 supplement changed to €5 by blur autosave; reload retained €5.
 6. Desktop hero and narrow mobile landing, search, checkout and portal inspected; no page-level horizontal overflow in the narrow landing. Fixed the cramped cabin header found during review.
+7. After merging upstream, refreshed the disposable API/schema and verified Люблін–Варшава search at €40, the intermediate boarding stop and selected front-seat supplement of €20, showing a €60 checkout total.
+
+## Upstream integration — 2026-12-02
+
+Merged the new intermediate-stop/segment-fare and platform-account changes before delivery. Seat availability and pricing use the selected origin/destination; changing the segment resets the picker. Allocations use non-overlapping journey intervals: the same seat may be booked on consecutive legs, but overlapping legs conflict. Existing admin/Telegram allocations follow the same rule. Passenger history and restored receipts retain the actual boarding/dropoff segment. Tests cover consecutive-leg reuse, overlapping rejection, segment fare plus seat supplement, scoped cancellation and actual passenger boarding times.
+
+The initial migration number 57 was moved to 61 to preserve upstream migrations 57–60. This branch had not been deployed before renumbering.
 
 ## Deployment and configuration
 
-Deploy backend migration **000057** before publishing the new frontend. Existing API/Redis/PostgreSQL configuration remains in use; the frontend uses `API_INTERNAL_URL`. Redis is required for public account/enquiry rate limiting. No production migration or deployment was performed during this implementation.
+Deploy backend migration **000061** (after upstream migrations 57–60) before publishing the new frontend. Existing API/Redis/PostgreSQL configuration remains in use; the frontend uses `API_INTERNAL_URL`. Redis is required for public account/enquiry rate limiting. No production migration or deployment was performed during this implementation.
 
 Public landing: `/site/vivat-bus`; booking: `/book/vivat-bus`; passenger cabinet: `/site/vivat-bus/account`. Point a public marketing domain or navigation to the landing without replacing the staff home route.
 
