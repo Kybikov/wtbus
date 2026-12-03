@@ -67,18 +67,27 @@ async function resolveTenantScopedInput(
   if (!session || (typeof input !== "string" && !(input instanceof URL)))
     return input
   const url = new URL(input.toString())
-  if (!url.pathname.startsWith(demoTenantPath)) return input
+  if (
+    url.pathname !== demoTenantPath &&
+    !url.pathname.startsWith(`${demoTenantPath}/`)
+  )
+    return input
 
   try {
     const tenantSlug = await tenantSlugForSession(session, url.origin)
-    if (!tenantSlug) return input
+    if (!tenantSlug)
+      throw new Error(
+        "Не удалось определить рабочее пространство текущей сессии."
+      )
     url.pathname = url.pathname.replace(
       demoTenantPath,
       `/api/v1/tenants/${encodeURIComponent(tenantSlug)}`
     )
     return url.toString()
   } catch {
-    return input
+    throw new Error(
+      "Не удалось определить рабочее пространство текущей сессии."
+    )
   }
 }
 

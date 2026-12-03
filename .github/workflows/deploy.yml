@@ -16,6 +16,10 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          # A read-only token with access to the private backend repository.
+          token: ${{ secrets.BACKEND_READ_TOKEN || github.token }}
 
       - name: Validate deployment configuration
         env:

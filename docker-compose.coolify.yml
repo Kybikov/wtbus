@@ -106,6 +106,9 @@ services:
       GEOCODING_SERVICE_URL: ${GEOCODING_SERVICE_URL:-https://photon.komoot.io/api/}
       PUSH_VAPID_SUBJECT: ${PUSH_VAPID_SUBJECT:-mailto:support@wtmelon.store}
       SAAS_CONTROL_SECRET: ${SAAS_CONTROL_SECRET:-}
+      CUSTOM_DOMAIN_TARGET: ${CUSTOM_DOMAIN_TARGET:-vivatbus.com}
+      CUSTOM_DOMAIN_INGRESS_IP: ${CUSTOM_DOMAIN_INGRESS_IP:-84.46.249.194}
+      RESERVED_PLATFORM_HOSTS: ${RESERVED_PLATFORM_HOSTS:-vivat.wtmelon.store,vivatbus.com,www.vivatbus.com}
       BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:?BOOTSTRAP_OWNER_EMAIL is required}
       BOOTSTRAP_OWNER_PASSWORD: ${BOOTSTRAP_OWNER_PASSWORD:?BOOTSTRAP_OWNER_PASSWORD is required}
       BOOTSTRAP_TENANT_SLUG: ${BOOTSTRAP_TENANT_SLUG:-vivat-bus}
@@ -113,6 +116,9 @@ services:
       SEED_DEMO_DATA: "false"
     expose:
       - "8080"
+    ports:
+      # Loopback only: the domain reconciler never exposes the control API publicly.
+      - "127.0.0.1:18088:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
       interval: 30s

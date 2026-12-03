@@ -1,4 +1,5 @@
 import { AccountingSettings } from "@/components/accounting-settings"
+import { WorkspaceDomains } from "@/components/workspace-domains"
 import { getSessionAccess, getSessionRole } from "@/lib/server-role"
 import { redirect } from "next/navigation"
 import { notFound } from "next/navigation"
@@ -19,6 +20,7 @@ export default async function SettingsSectionPage({
   if (
     ![
       "accounting",
+      "domains",
       "company",
       "payments",
       "finance",
@@ -31,6 +33,11 @@ export default async function SettingsSectionPage({
   )
     notFound()
   const role = await getSessionRole()
+  if (section === "domains") {
+    if (!role || !["owner", "developer"].includes(role))
+      redirect("/settings/company")
+    return <WorkspaceDomains />
+  }
   if (section === "accounting") {
     if (!role || !["owner", "admin", "developer", "accountant"].includes(role))
       redirect("/profile")

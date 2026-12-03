@@ -33,12 +33,12 @@ services:
       SESSION_COOKIE_SECURE: "true"
     depends_on:
       api:
+        condition: service_started
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
-        condition: service_started
     restart: unless-stopped
 
   postgres:
@@ -102,6 +102,9 @@ services:
       WS_ALLOWED_ORIGINS: https://${VIVAT_DOMAIN:?set VIVAT_DOMAIN in .env.production}
       PUSH_VAPID_SUBJECT: ${PUSH_VAPID_SUBJECT:-mailto:support@wtmelon.store}
       SAAS_CONTROL_SECRET: ${SAAS_CONTROL_SECRET:?set SAAS_CONTROL_SECRET in .env.production}
+      CUSTOM_DOMAIN_TARGET: ${CUSTOM_DOMAIN_TARGET:-}
+      CUSTOM_DOMAIN_INGRESS_IP: ${CUSTOM_DOMAIN_INGRESS_IP:-}
+      RESERVED_PLATFORM_HOSTS: ${RESERVED_PLATFORM_HOSTS:-}
       BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:?set BOOTSTRAP_OWNER_EMAIL in .env.production}
       BOOTSTRAP_OWNER_PASSWORD: ${BOOTSTRAP_OWNER_PASSWORD:?set BOOTSTRAP_OWNER_PASSWORD in .env.production}
       BOOTSTRAP_TENANT_SLUG: ${BOOTSTRAP_TENANT_SLUG:-vivat-bus}

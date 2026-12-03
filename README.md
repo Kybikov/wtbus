@@ -218,3 +218,11 @@ Stop it with:
 ```powershell
 docker compose down
 ```
+
+## Repository boundaries and custom domains
+
+The Go backend is maintained in [Kybikov/wtbus-backend](https://github.com/Kybikov/wtbus-backend)
+and pinned as the `backend` Git submodule. Clone recursively; before a local build run
+`git submodule update --init --recursive`. Passenger site: [Kybikov/vivat-site](https://github.com/Kybikov/vivat-site).
+CRM and platform administration remain here. See [the SaaS architecture review](docs/architecture/saas-repositories-and-domains.md)
+for custom domain verification, deployment and compatibility boundaries.

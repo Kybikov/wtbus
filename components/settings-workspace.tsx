@@ -15,9 +15,17 @@ import {
   SlidersHorizontal,
   History,
   Tags,
+  Globe,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 const sections = [
+  {
+    group: "Компания",
+    href: "/settings/domains",
+    label: "Домен сайта",
+    icon: Globe,
+    roles: ["owner", "developer"],
+  },
   {
     group: "Компания",
     href: "/settings/numbering",
