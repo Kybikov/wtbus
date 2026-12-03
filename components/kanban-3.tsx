@@ -343,8 +343,9 @@ export default function ReactBitsKanban<T>({
   }
   const paint = (group: string | null, valid = true) => {
     for (const [id, element] of colRefs.current)
-      element.dataset.drop =
+      element.setAttribute("data-drop",
         id === group ? (valid ? "allowed" : "blocked") : "none"
+      )
   }
   function targetAt(x: number, y: number, id: string): Slot | null {
     const viewportBounds = viewport.current?.getBoundingClientRect()

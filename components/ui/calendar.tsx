@@ -276,6 +276,8 @@ function CalendarDayButton({
         className
       )}
       {...props}
+      disabled={modifiers.disabled}
+      aria-disabled={modifiers.disabled || undefined}
     />
   )
 }

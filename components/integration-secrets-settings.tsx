@@ -8,6 +8,7 @@ import { ProviderLogo } from "@/components/provider-logo"
 import { IntegrationConnectionCard } from "@/components/integration-connection-card"
 import { realtimeEvent, type RealtimeMessage } from "@/lib/realtime"
 import { sessionFetch } from "@/lib/session-navigation"
+import { PassengerEmailSettings } from "@/components/passenger-email-settings"
 
 type Health = { status: string; checkedAt?: string; lastSuccessAt?: string }
 type State = {
@@ -232,6 +233,7 @@ export function IntegrationSecretsSettings({
           onRemove={() => save("telegram", { clearTelegramBot: true }, true)}
         />
       </div>
+      <PassengerEmailSettings disabled={disabled} />
     </section>
   )
 }
