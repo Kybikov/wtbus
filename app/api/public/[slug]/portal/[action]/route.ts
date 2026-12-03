@@ -9,7 +9,7 @@ async function forward(request: NextRequest, context: Context) {
   const allowed =
     request.method === "GET"
       ? ["me", "bookings"]
-      : ["register", "login", "logout", "claim"]
+      : ["register", "login", "verify-email", "logout", "claim"]
   if (!publicTenantPattern.test(slug) || !allowed.includes(action))
     return NextResponse.json(
       { error: "Сторінку не знайдено." },
@@ -61,7 +61,7 @@ async function forward(request: NextRequest, context: Context) {
     if (
       response.ok &&
       typeof sessionToken === "string" &&
-      ["login", "register"].includes(action)
+      ["login", "verify-email"].includes(action)
     ) {
       const expiry = Date.parse(String(data.expiresAt ?? ""))
       result.cookies.set(cookieName, sessionToken, {

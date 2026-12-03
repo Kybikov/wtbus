@@ -28,6 +28,22 @@ import {
 import styles from "./passenger-portal.module.css"
 
 export function PassengerPortal({ slug }: { slug: string }) {
+  const [challenge, setChallenge] = useState<{
+    challengeId: string
+    email: string
+  } | null>(null)
+  const [authDraft, setAuthDraft] = useState<{
+    email: string
+    password: string
+    name?: string
+  } | null>(null)
+  const [retryAt, setRetryAt] = useState(0)
+  const [now, setNow] = useState(0)
+  useEffect(() => {
+    if (!challenge) return
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [challenge])
   const [user, setUser] = useState<PassengerIdentity | null>(null)
   const [bookings, setBookings] = useState<PassengerBooking[]>([])
   const [loading, setLoading] = useState(true)
@@ -95,18 +111,34 @@ export function PassengerPortal({ slug }: { slug: string }) {
     event.preventDefault()
     if (busy) return
     const form = new FormData(event.currentTarget)
+    const input = {
+      email: String(form.get("email") ?? ""),
+      password: String(form.get("password") ?? ""),
+      ...(register ? { name: String(form.get("name") ?? "") } : {}),
+    }
     setBusy(true)
     setError("")
     try {
-      const response = await portalFetch<{ user: PassengerIdentity }>(
-        slug,
-        register ? "register" : "login",
-        {
-          email: form.get("email"),
-          password: form.get("password"),
-          ...(register ? { name: form.get("name") } : {}),
-        }
-      )
+      const response = await portalFetch<{
+        user: PassengerIdentity
+        verificationRequired?: boolean
+        challengeId: string
+        email: string
+      }>(slug, register ? "register" : "login", {
+        email: form.get("email"),
+        password: form.get("password"),
+        ...(register ? { name: form.get("name") } : {}),
+      })
+      if (response.verificationRequired) {
+        setChallenge({
+          challengeId: response.challengeId,
+          email: response.email,
+        })
+        setAuthDraft(input)
+        setRetryAt(Date.now() + 60000)
+        setNow(Date.now())
+        return
+      }
       setUser(response.user)
       const result = await portalFetch<{ items: PassengerBooking[] }>(
         slug,
@@ -115,6 +147,51 @@ export function PassengerPortal({ slug }: { slug: string }) {
       setBookings(result.items)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Спробуйте ще раз.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function verifyEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!challenge || busy) return
+    const code = String(new FormData(event.currentTarget).get("code") ?? "")
+    setBusy(true)
+    setError("")
+    try {
+      const result = await portalFetch<{ user: PassengerIdentity }>(
+        slug,
+        "verify-email",
+        { challengeId: challenge.challengeId, code }
+      )
+      setUser(result.user)
+      setChallenge(null)
+      setAuthDraft(null)
+      const trips = await portalFetch<{ items: PassengerBooking[] }>(
+        slug,
+        "bookings"
+      )
+      setBookings(trips.items)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не вдалося підтвердити пошту.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function resendCode() {
+    if (!authDraft || busy || Date.now() < retryAt) return
+    setBusy(true)
+    setError("")
+    try {
+      const result = await portalFetch<{ challengeId: string; email: string }>(
+        slug,
+        authDraft.name ? "register" : "login",
+        authDraft
+      )
+      setChallenge(result)
+      setRetryAt(Date.now() + 60000)
+      setNow(Date.now())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не вдалося надіслати код.")
     } finally {
       setBusy(false)
     }
@@ -182,6 +259,68 @@ export function PassengerPortal({ slug }: { slug: string }) {
           <p role="status" className={styles.loading}>
             Завантажуємо ваші поїздки…
           </p>
+        ) : !user && challenge ? (
+          <form
+            onSubmit={verifyEmail}
+            className={styles.authForm}
+            aria-busy={busy}
+          >
+            <h1>Підтвердіть пошту</h1>
+            <p>
+              Код надіслано на <strong>{challenge.email}</strong>. Він діє 10
+              хвилин. Перевірте також папку «Спам».
+            </p>
+            <label>
+              Код із листа
+              <Input
+                name="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                minLength={6}
+                maxLength={6}
+                required
+                autoFocus
+              />
+            </label>
+            {error && (
+              <p role="alert" className={styles.error}>
+                {error}
+              </p>
+            )}
+            <Button
+              type="submit"
+              disabled={busy}
+              disabledReason="Перевіряємо код. Зачекайте."
+            >
+              Підтвердити пошту
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={resendCode}
+              disabled={busy || now < retryAt}
+              disabledReason={
+                busy
+                  ? "Надсилаємо запит. Зачекайте."
+                  : "Повторне надсилання доступне через хвилину."
+              }
+            >
+              {now < retryAt
+                ? `Надіслати повторно через ${Math.ceil((retryAt - now) / 1000)} с`
+                : "Надіслати новий код"}
+            </Button>
+            <button
+              type="button"
+              onClick={() => {
+                setChallenge(null)
+                setAuthDraft(null)
+                setError("")
+              }}
+            >
+              Змінити адресу
+            </button>
+          </form>
         ) : !user ? (
           <div className={styles.authGrid}>
             <div className={styles.intro}>
