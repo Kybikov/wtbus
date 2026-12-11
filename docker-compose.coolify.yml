@@ -13,7 +13,11 @@ services:
       # The private alias prevents this frontend from resolving an `api`
       # container belonging to a different Coolify application.
       API_INTERNAL_URL: http://vivat-api:8080
-      APP_ORIGIN: ${CORS_ORIGIN:-https://vivat.wtmelon.store}
+      APP_ORIGIN: ${APP_ORIGIN:-https://admin.vivatbus.com,https://vivat.wtmelon.store}
+      CRM_CANONICAL_ORIGIN: ${CRM_CANONICAL_ORIGIN:-https://admin.vivatbus.com}
+      CRM_LEGACY_HOSTS: ${CRM_LEGACY_HOSTS:-vivat.wtmelon.store}
+      PUBLIC_SITE_ORIGIN: ${PUBLIC_SITE_ORIGIN:-https://vivatbus.com}
+      PUBLIC_SITE_ORIGINS: ${PUBLIC_SITE_ORIGINS:-}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
     expose:
       - "3000"
@@ -100,8 +104,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
-      CORS_ORIGIN: ${CORS_ORIGIN:-https://vivat.wtmelon.store}
-      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://vivat.wtmelon.store}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://admin.vivatbus.com}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://admin.vivatbus.com,https://vivat.wtmelon.store}
       ROUTING_SERVICE_URL: ${ROUTING_SERVICE_URL:-https://router.project-osrm.org}
       GEOCODING_SERVICE_URL: ${GEOCODING_SERVICE_URL:-https://photon.komoot.io/api/}
       PUSH_VAPID_SUBJECT: ${PUSH_VAPID_SUBJECT:-mailto:support@wtmelon.store}
@@ -113,7 +117,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       CUSTOM_DOMAIN_TARGET: ${CUSTOM_DOMAIN_TARGET:-vivatbus.com}
       CUSTOM_DOMAIN_INGRESS_IP: ${CUSTOM_DOMAIN_INGRESS_IP:-84.46.249.194}
-      RESERVED_PLATFORM_HOSTS: ${RESERVED_PLATFORM_HOSTS:-vivat.wtmelon.store,vivatbus.com,www.vivatbus.com}
+      RESERVED_PLATFORM_HOSTS: ${RESERVED_PLATFORM_HOSTS:-vivat.wtmelon.store,admin.vivatbus.com,api.vivatbus.com,vivatbus.com,www.vivatbus.com}
       BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:?BOOTSTRAP_OWNER_EMAIL is required}
       BOOTSTRAP_OWNER_PASSWORD: ${BOOTSTRAP_OWNER_PASSWORD:?BOOTSTRAP_OWNER_PASSWORD is required}
       BOOTSTRAP_TENANT_SLUG: ${BOOTSTRAP_TENANT_SLUG:-vivat-bus}

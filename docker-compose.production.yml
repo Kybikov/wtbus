@@ -30,6 +30,10 @@ services:
       # web service is also attached to Coolify's external network.
       API_INTERNAL_URL: http://vivat-api:8080
       APP_ORIGIN: https://${VIVAT_DOMAIN:?set VIVAT_DOMAIN in .env.production}
+      CRM_CANONICAL_ORIGIN: ${CRM_CANONICAL_ORIGIN:-}
+      CRM_LEGACY_HOSTS: ${CRM_LEGACY_HOSTS:-}
+      PUBLIC_SITE_ORIGIN: ${PUBLIC_SITE_ORIGIN:-https://vivatbus.com}
+      PUBLIC_SITE_ORIGINS: ${PUBLIC_SITE_ORIGINS:-}
       SESSION_COOKIE_SECURE: "true"
     depends_on:
       api:

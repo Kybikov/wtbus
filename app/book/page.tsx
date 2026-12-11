@@ -1,5 +1,9 @@
 import { redirect } from "next/navigation"
 
-export default function BookingEntry() {
-  redirect("/book/vivat-bus")
+export default async function BookingEntry({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(await searchParams)) {
+    for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) query.append(key, item)
+  }
+  redirect(`/book/vivat-bus${query.size ? `?${query}` : ""}`)
 }

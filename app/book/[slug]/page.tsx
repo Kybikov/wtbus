@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
-import { PublicBooking } from "@/components/public-booking"
+import { LegacyPassengerRedirect } from "@/components/legacy-passenger-redirect"
+import { passengerOrigin } from "@/lib/legacy-passenger"
 import { publicTenantPattern } from "@/lib/public-booking"
 
 const title = "Трансфер — Vivat Bus"
@@ -20,5 +21,7 @@ export default async function BookingPage({
 }) {
   const { slug } = await params
   if (!publicTenantPattern.test(slug)) notFound()
-  return <PublicBooking slug={slug} />
+  const origin = passengerOrigin(slug)
+  if (!origin) notFound()
+  return <LegacyPassengerRedirect slug={slug} destination={`${origin}/book/${slug}`} />
 }

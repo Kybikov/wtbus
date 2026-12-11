@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
-import { PassengerPortal } from "@/components/passenger-portal"
+import { LegacyPassengerRedirect } from "@/components/legacy-passenger-redirect"
+import { passengerOrigin } from "@/lib/legacy-passenger"
 import { publicTenantPattern } from "@/lib/public-booking"
 
 export const metadata: Metadata = {
@@ -15,5 +16,7 @@ export default async function AccountPage({
 }) {
   const { slug } = await params
   if (!publicTenantPattern.test(slug)) notFound()
-  return <PassengerPortal slug={slug} />
+  const origin = passengerOrigin(slug)
+  if (!origin) notFound()
+  return <LegacyPassengerRedirect slug={slug} destination={`${origin}/account`} account />
 }

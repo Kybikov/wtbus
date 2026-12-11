@@ -3,8 +3,13 @@ import type { NextRequest } from "next/server"
 import { checkSession } from "@/lib/session-check"
 import { loginPath } from "@/lib/session-navigation"
 import { isPublicBookingPath } from "@/lib/public-booking"
+import { canonicalStaffURL } from "@/lib/legacy-passenger"
 
 export async function proxy(request: NextRequest) {
+  const incoming = new URL(request.url)
+  incoming.host = request.headers.get("host") ?? incoming.host
+  const canonical = canonicalStaffURL(incoming, process.env.CRM_CANONICAL_ORIGIN, process.env.CRM_LEGACY_HOSTS ?? "vivat.wtmelon.store")
+  if (canonical) return NextResponse.redirect(canonical, 308)
   if (
     ["/login", "/invite"].includes(request.nextUrl.pathname) ||
     request.nextUrl.pathname.startsWith("/vivat/") ||

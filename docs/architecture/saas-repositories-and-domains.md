@@ -16,11 +16,13 @@ advanced deliberately. Production builds API and bot from that pin and applies i
 before starting the API. Existing databases and networks are retained. The modular backend
 is not split into artificial microservices: transactions for seats/payments remain local.
 
-The stale marketing scene in CRM was removed. `/site/vivat-bus` now opens the maintained
-standalone site. Legacy `/book/{slug}` and passenger API/receipt routes remain compatible;
-removing those would break existing payment returns and saved passenger links. They use
-the same backend and do not introduce separate business data. A later API-client package
-can reduce the small compatibility UI duplication without changing that contract.
+The passenger UI is owned only by the standalone site. Since the December 11 migration,
+CRM `/book/{slug}` and `/site/{slug}/account` are small compatibility bridges, not copies
+of checkout or the portal. They preserve query/claim parameters and validated browser
+receipts; the site verifies migrated payment status before displaying the receipt.
+Legacy public API routes remain compatible with already-open tabs and bank returns.
+Staff pages on `vivat.wtmelon.store` redirect to `admin.vivatbus.com`; the API remains private.
+See [domain migration](../crm-domain-migration.md) for deployment and verification.
 
 ## Findings addressed
 
