@@ -12,7 +12,14 @@ import {
   type VehicleSeatLayout,
 } from "@/lib/seat-layout"
 
-export function SeatLayoutEditor({ vehicleId }: { vehicleId: string }) {
+export function SeatLayoutEditor({
+  vehicleId,
+  capacity,
+}: {
+  vehicleId: string
+  capacity: number
+}) {
+  const limit = Math.min(capacity || 120, 120)
   const [layout, setLayout] = useState<VehicleSeatLayout | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
@@ -142,6 +149,61 @@ export function SeatLayoutEditor({ vehicleId }: { vehicleId: string }) {
           рейсів, де місця ще не закріплені.
         </p>
       </div>
+      {!layout.seats.length && (
+        <div className="space-y-2">
+          <p className="text-sm">
+            Шаблон салону · 2 + 1, останній ряд на 4 місця
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Звірте номери, прохід і місце біля водія з вашим авто. Вибір для
+            пасажирів вмикається окремо.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(["Mercedes-Benz Sprinter", "Volkswagen Crafter"] as const).map(
+              (model, index) => {
+                const count = index ? 20 : 17
+                return (
+                  <Button
+                    key={model}
+                    type="button"
+                    variant="outline"
+                    disabled={count > limit}
+                    disabledReason={`У цьому авто лише ${limit} місць. Оберіть менший шаблон або додайте місця вручну.`}
+                    onClick={() =>
+                      update(
+                        {
+                          ...layout,
+                          enabled: false,
+                          seats: Array.from({ length: count }, (_, i) => ({
+                            id: crypto.randomUUID(),
+                            label: String(i + 1),
+                            row:
+                              i === 0
+                                ? 0
+                                : Math.min(Math.ceil(i / 3), (count - 2) / 3),
+                            column:
+                              i === 0
+                                ? 4
+                                : i >= count - 4
+                                  ? [0, 1, 3, 4][i - count + 4]
+                                  : [0, 1, 4][(i - 1) % 3],
+                            kind: i === 0 ? "front" : "standard",
+                            blocked: false,
+                            surchargeMinor: 0,
+                          })),
+                        },
+                        true
+                      )
+                    }
+                  >
+                    {model} · {count}
+                  </Button>
+                )
+              }
+            )}
+          </div>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span>Вибір місць пасажирами</span>
@@ -327,8 +389,8 @@ export function SeatLayoutEditor({ vehicleId }: { vehicleId: string }) {
       <Button
         type="button"
         variant="outline"
-        disabled={layout.seats.length >= 155}
-        disabledReason="У схемі вже є всі 155 можливих позицій."
+        disabled={layout.seats.length >= limit}
+        disabledReason={`Досягнуто ліміту схеми — ${limit} місць. Щоб додати інше, приберіть зайве.`}
         onClick={() => {
           const occupied = new Set(
             layout.seats.map((seat) => `${seat.row}:${seat.column}`)

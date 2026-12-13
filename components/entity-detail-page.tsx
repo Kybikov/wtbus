@@ -1110,7 +1110,7 @@ export function EntityDetailPage({
           }
           overview={
             <dl className="min-w-0 divide-y divide-border/50">
-              {entity === "fleet" ? <div className="py-4"><dt className="mb-3 text-sm font-semibold">Схема пассажирских мест</dt><dd><SeatLayoutEditor vehicleId={id} /></dd></div> : null}
+              {entity === "fleet" ? <div className="py-4"><dt className="mb-3 text-sm font-semibold">Схема пассажирских мест</dt><dd><SeatLayoutEditor key={id} vehicleId={id} capacity={Number(detail.item.capacity)} /></dd></div> : null}
               {entity === "routes" || entity === "trips" ? (
                 <div className="py-3">
                   <dt className="mb-3 text-sm font-semibold">
